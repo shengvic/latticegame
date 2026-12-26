@@ -1,0 +1,37 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><title>model</title><style>body{margin:0;background:#5b6470;overflow:hidden}</style>
+<script type="importmap">{"imports":{"three":"/node_modules/three/build/three.module.js","three/addons/":"/node_modules/three/examples/jsm/"}}</script>
+</head><body><script type="module">
+// Turntable contact sheet of a static GLB: N yaw angles in a row + a top view.
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+const q = new URLSearchParams(location.search);
+const W = +(q.get('w') || 1600), Hh = +(q.get('h') || 520);
+const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+renderer.setSize(W, Hh); renderer.setScissorTest(true); document.body.appendChild(renderer.domElement);
+const scene = new THREE.Scene(); scene.background = new THREE.Color(q.get('bg') ? '#' + q.get('bg') : 0x5b6470);
+scene.add(new THREE.HemisphereLight(0xffffff, 0x444a55, 2.4));
+const sun = new THREE.DirectionalLight(0xffffff, 2.2); sun.position.set(3, 6, 5); scene.add(sun);
+try {
+  const gltf = await new GLTFLoader().loadAsync(q.get('glb'));
+  const root = gltf.scene; scene.add(root);
+  const box = new THREE.Box3().setFromObject(root), size = box.getSize(new THREE.Vector3()), c = box.getCenter(new THREE.Vector3());
+  const yaws = (q.get('yaws') || '0,45,90,180,270').split(',').map(Number);
+  // tall things (people) get one row of narrow cells; long things (vehicles) a 3 x 2 grid of wide ones, so nothing is cut off
+  const n = yaws.length + 1, d = Math.hypot(size.x, size.z), wide = d > 1.2 * size.y;
+  const cols = wide ? Math.ceil(n / 2) : n, rows = wide ? 2 : 1, cw = W / cols, ch = Hh / rows;
+  const r = Math.max(size.y * 0.62, d * 0.56 * ch / cw);
+  const cam = new THREE.OrthographicCamera(-r * cw / ch, r * cw / ch, r, -r, 0.01, 1000);
+  const cell = (i) => { const x = (i % cols) * cw, y = Hh - (Math.floor(i / cols) + 1) * ch; renderer.setViewport(x, y, cw, ch); renderer.setScissor(x, y, cw, ch); };
+  yaws.forEach((y, i) => {
+    const a = y * Math.PI / 180, el = 0.28;
+    cam.position.set(c.x + Math.sin(a) * Math.cos(el) * r * 4, c.y + Math.sin(el) * r * 4, c.z + Math.cos(a) * Math.cos(el) * r * 4); cam.up.set(0, 1, 0); cam.lookAt(c);
+    cell(i); renderer.render(scene, cam);
+  });
+  cam.position.set(c.x, c.y + r * 4, c.z); cam.up.set(wide ? 1 : 0, 0, wide ? 0 : -1); cam.lookAt(c);   // long things lie along the cell
+  cell(yaws.length); renderer.render(scene, cam);
+  let tris = 0; const names = [];
+  root.traverse(o => { names.push(o.name); if (o.isMesh) tris += (o.geometry.index ? o.geometry.index.count : o.geometry.attributes.position.count) / 3; });
+  window.__info = { tris, size: size.toArray().map(v => +v.toFixed(3)), min: box.min.toArray().map(v => +v.toFixed(3)), nodes: names.filter(Boolean).slice(0, 30) };
+} catch (e) { window.__info = { error: String(e && e.stack || e) }; }
+document.title = 'done';
+</script></body></html>

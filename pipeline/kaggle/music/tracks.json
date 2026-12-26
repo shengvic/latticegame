@@ -1,0 +1,18 @@
+{
+ "tracks": [
+  {"id": "music_menu", "title": "Khung Cửi", "bpm": 80, "key": "D minor", "duration": 150,
+   "caption": "Cinematic electronic main theme for a science-fiction city, slow and mysterious, warm analog synth pads, a simple four-note piano motif that keeps returning, soft pulsing arpeggiator, deep sub bass, distant Vietnamese dan tranh zither plucks, tape hiss, wide reverb, hopeful but uneasy mood, builds gently and resolves, instrumental"},
+  {"id": "radio_1", "title": "Đêm Hải Đăng", "bpm": 108, "key": "A minor", "duration": 170,
+   "caption": "Retro synthwave driving at night through a neon tropical city, punchy gated drums, steady four-on-the-floor kick, rolling analog bass, bright saw lead melody, shimmering arpeggios, lush chorus pads, 80s city pop feeling, confident and nostalgic, instrumental"},
+  {"id": "radio_2", "title": "Cà Phê Sữa Đá", "bpm": 76, "key": "Eb major", "duration": 170,
+   "caption": "Lo-fi hip hop beat for a lazy afternoon in a street cafe, dusty swung drums, mellow Rhodes electric piano jazz chords, warm upright bass, soft nylon guitar licks, vinyl crackle, gentle rain ambience, relaxed and cozy, instrumental"},
+  {"id": "radio_3", "title": "Bay Phố", "bpm": 140, "key": "F# minor", "duration": 170,
+   "caption": "High-energy Vietnamese vinahouse club track, pounding four-on-the-floor kick, bouncing offbeat bass, sharp claps, bright supersaw lead riff, pitched vocal chops without words, risers and drops, festival party energy, instrumental"},
+  {"id": "radio_4", "title": "Chỉ Rối", "bpm": 172, "key": "E minor", "duration": 170,
+   "caption": "Liquid drum and bass for an underground hacker radio station, fast breakbeat with ghost snares, deep rolling reese bass, glitchy stutter edits, airy pads, melancholic electric piano chords, digital artifacts, rebellious and focused, instrumental"},
+  {"id": "radio_5", "title": "Mặt Hồ", "bpm": 88, "key": "F major", "duration": 170,
+   "caption": "Calm ambient music by a lake at dawn, slow evolving pads, felt piano, Vietnamese bamboo flute sao truc melody, dan bau monochord glides, soft hand percussion, water and bird ambience, spacious reverb, peaceful and meditative, instrumental"},
+  {"id": "music_chase", "title": "Độ Lệch", "bpm": 152, "key": "D minor", "duration": 130,
+   "caption": "Tense high-speed police chase action music, aggressive driving drums, distorted pulsing synth bass ostinato, stabbing brass-like synth hits, alarm-like lead motif, fast sixteenth-note hi-hats, rising tension without release, dark cyberpunk thriller score, instrumental"}
+ ]
+}

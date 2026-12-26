@@ -1,0 +1,58 @@
+{
+ "use": [
+  "char_player",
+  "char_ped_elder",
+  "char_ped_vendor",
+  "char_weaver",
+  "veh_hatch",
+  "veh_patrol",
+  "veh_sport",
+  "char_guard",
+  "char_ped_office",
+  "char_ped_student",
+  "veh_scooter",
+  "veh_taxi",
+  "veh_van",
+  "prop_bench",
+  "prop_bin",
+  "prop_booth",
+  "prop_busstop",
+  "prop_cone",
+  "prop_crate",
+  "prop_hydrant",
+  "prop_lamp",
+  "prop_pole",
+  "prop_stall",
+  "prop_tree_a",
+  "prop_tree_palm",
+  "prop_vending",
+  "prop_watertank",
+  "wpn_pistol",
+  "wpn_shotgun",
+  "wpn_smg"
+ ],
+ "skip_textures": [
+  "tex_facade_apart_3",
+  "tex_shopfront_5",
+  "tex_shopfront_6"
+ ],
+ "notes": {
+  "tex_facade_apart_3": "the model drew a small building in a large empty picture: 100 px of wall, too blurry as a tile",
+  "tex_shopfront_5": "a whole three-storey office front, not one shop floor: wrong scale on a ground floor",
+  "tex_shopfront_6": "a warehouse loading dock: out of place between shops on a street",
+  "veh_scooter": "import with --yaw=180: the generated mesh faced backwards",
+  "prop_ac": "not used: the fan grille came out smeared; the hand-built unit is cleaner",
+  "prop_planter": "not used: the plants are loose leaf shards, the box collapsed when the mesh was reduced",
+  "prop_trafficlight": "not used: all three lenses are painted lit and there is a second signal face; the game lights its own lenses",
+  "prop_tree_a": "generated as prop_tree (work/kaggle/shapes_p1_tree holds it under the id the game uses)"
+ },
+ "rejected": {
+  "prop_ac": "lưới quạt bị nhoè thành mảng đen; cục nóng dựng tay sạch hơn",
+  "prop_planter": "lá cây ra thành các mảnh rời, hộp bồn bị sụp khi giảm lưới",
+  "prop_trafficlight": "cả ba đèn đều được vẽ sẵn ở trạng thái sáng và có thêm một mặt đèn phụ, trong khi game tự bật từng đèn",
+  "prop_market": "sạp chợ: game hiện không đặt đạo cụ này",
+  "tex_facade_apart_3": "model vẽ một toà nhà nhỏ giữa khung hình trống, phần tường chỉ rộng 100 px nên quá mờ",
+  "tex_shopfront_5": "là mặt tiền cả một toà văn phòng ba tầng, sai tỉ lệ khi đặt làm tầng trệt",
+  "tex_shopfront_6": "là bến bốc hàng của nhà kho, lạc lõng giữa dãy cửa hàng"
+ }
+}

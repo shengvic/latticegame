@@ -1,0 +1,27 @@
+# dev tooling output
+node_modules/
+shots/
+dist/
+.locks/
+.publish/
+.p/
+.p-next/
+__pycache__/
+*.pyc
+
+# Python environments of the asset pipeline
+pipeline/.venv-*/
+
+# Kaggle account name (private)
+pipeline/kaggle/.kg_user
+
+# pipeline scratch: only the finished outputs listed below are kept
+pipeline/work/*
+!pipeline/work/people/
+!pipeline/work/vehicles/
+!pipeline/work/props/
+!pipeline/work/ai/
+!pipeline/work/ads/
+!pipeline/work/tex/
+!pipeline/work/music_ai/
+!pipeline/work/manifest_extra.json

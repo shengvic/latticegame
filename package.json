@@ -1,0 +1,13 @@
+{
+  "name": "lattice-game",
+  "private": true,
+  "type": "module",
+  "description": "LATTICE - original open-world action-driving game (three.js WebGPU). Dev tooling only; the game itself in ./game has no build step.",
+  "scripts": {
+    "serve": "node tools/serve.mjs",
+    "smoke": "node tools/smoke.mjs"
+  },
+  "dependencies": {
+    "three": "^0.188.0"
+  }
+}

@@ -1,0 +1,938 @@
+{
+ "styles": {
+  "char": "Stylized 3D game character, full body, straight front view, standing in a relaxed A-pose with both arms straight and held away from the body at about 40 degrees, hands open and empty, legs slightly apart, feet flat on the ground, facing the camera, symmetrical pose. Chunky cartoon proportions with a slightly large head, smooth clean shapes, hand-painted flat colors, soft even studio lighting, no cast shadow. Isolated on a plain pure white background, the whole figure visible from head to toe with margin around it.",
+  "veh": "Stylized 3D game vehicle asset in a clean cartoon style, three-quarter front view from slightly above, the entire vehicle visible, smooth simple chunky toy-like shapes, flat matte hand-painted colors with soft shading, no reflections, no chrome glare, dark tinted windows, soft even studio lighting, no cast shadow, no people, no logos, no badges, no text, no license plate. Isolated on a plain pure white background with margin around it.",
+  "prop": "Stylized 3D game prop asset in a clean cartoon style, three-quarter view from slightly above, the entire object visible, smooth simple chunky shapes, flat matte hand-painted colors with soft shading, no reflections, soft even studio lighting, no cast shadow, no people, no text. Isolated on a plain pure white background with margin around it.",
+  "tex": "Flat orthographic straight-on photo texture for a video game, no perspective, no sky, no ground, no people, evenly lit with soft overcast light, fills the entire frame edge to edge, stylized hand-painted look with clean shapes.",
+  "ad": "Advertising illustration for a large billboard in a video game, one bold simple subject, vibrant colors, clean stylized 3D render look, soft studio lighting, wide format. The subject is placed in the right half of the frame; the left half is plain empty background of the same color, left free as copy space. Absolutely no text, no letters, no numbers, no logos, no watermark.",
+  "key": ""
+ },
+ "items": [
+  {
+   "id": "char_player",
+   "style": "char",
+   "size": [
+    896,
+    1152
+   ],
+   "prompt": "A young Vietnamese woman delivery rider with a short black bob haircut, wearing an orange bomber jacket with yellow reflective stripes on the sleeves, dark charcoal cargo trousers, white sneakers, black fingerless gloves and a small teal backpack."
+  },
+  {
+   "id": "char_ped_office",
+   "style": "char",
+   "size": [
+    896,
+    1152
+   ],
+   "prompt": "A Vietnamese office worker man in his thirties with short neat black hair, wearing a white short-sleeved shirt, navy blue trousers with a black belt, and black leather shoes."
+  },
+  {
+   "id": "char_ped_vendor",
+   "style": "char",
+   "size": [
+    896,
+    1152
+   ],
+   "prompt": "A middle-aged Vietnamese street vendor woman wearing a conical palm-leaf hat, a magenta floral blouse, loose black trousers and brown sandals."
+  },
+  {
+   "id": "char_ped_student",
+   "style": "char",
+   "size": [
+    896,
+    1152
+   ],
+   "prompt": "A teenage Vietnamese student with short black hair wearing a mint-green hoodie with the hood down, grey shorts, white socks and red sneakers, headphones around the neck."
+  },
+  {
+   "id": "char_ped_elder",
+   "style": "char",
+   "size": [
+    896,
+    1152
+   ],
+   "prompt": "An elderly Vietnamese man with thin grey hair and a slightly round belly, wearing a light-blue short-sleeved button shirt, khaki shorts and brown sandals."
+  },
+  {
+   "id": "char_guard",
+   "style": "char",
+   "size": [
+    896,
+    1152
+   ],
+   "prompt": "A stocky city security guard in a navy-blue uniform with yellow reflective stripes across the chest and arms, a navy peaked cap, black utility belt, black gloves and black boots. No badges, no text."
+  },
+  {
+   "id": "char_weaver",
+   "style": "char",
+   "size": [
+    896,
+    1152
+   ],
+   "prompt": "A tall slender mysterious figure wearing a knee-length ivory-white hooded coat with fine gold thread embroidery lines, a smooth featureless white oval mask covering the whole face with a single thin vertical gold line, white gloves, slim ivory trousers and ivory boots with gold soles. The legs are clearly separated below the coat."
+  },
+  {
+   "id": "veh_scooter",
+   "style": "veh",
+   "size": [
+    1024,
+    1024
+   ],
+   "prompt": "A retro-modern step-through motor scooter with a teal body, tan leather seat, round headlight, chrome mirrors and small wheels, standing upright on its own."
+  },
+  {
+   "id": "veh_hatch",
+   "style": "veh",
+   "size": [
+    1024,
+    1024
+   ],
+   "prompt": "A small rounded five-door city hatchback car painted sunflower yellow with black bumpers and simple grey wheels."
+  },
+  {
+   "id": "veh_taxi",
+   "style": "veh",
+   "size": [
+    1024,
+    1024
+   ],
+   "prompt": "A four-door sedan taxi painted mint green with a white roof and a small blank yellow roof light box, simple silver wheels."
+  },
+  {
+   "id": "veh_sport",
+   "style": "veh",
+   "size": [
+    1024,
+    1024
+   ],
+   "prompt": "A low wide two-door sports coupe painted hot coral red with a black roof, big dark wheels and a small rear spoiler."
+  },
+  {
+   "id": "veh_van",
+   "style": "veh",
+   "size": [
+    1024,
+    1024
+   ],
+   "prompt": "A boxy delivery van painted bright sky blue with a white stripe along the side, sliding side door, simple steel wheels."
+  },
+  {
+   "id": "veh_patrol",
+   "style": "veh",
+   "size": [
+    1024,
+    1024
+   ],
+   "prompt": "A sturdy security patrol SUV painted navy blue and white with a yellow stripe along the side, a red and blue light bar on the roof and a front bull bar."
+  },
+  {
+   "id": "prop_lamp",
+   "style": "prop",
+   "size": [
+    768,
+    1280
+   ],
+   "prompt": "A tall modern street lamp post made of dark grey metal with a single curved arm and a glowing warm lamp head."
+  },
+  {
+   "id": "prop_trafficlight",
+   "style": "prop",
+   "size": [
+    768,
+    1280
+   ],
+   "prompt": "A traffic signal on a dark green pole with a three-light head showing red, yellow and green lenses under small visors."
+  },
+  {
+   "id": "prop_tree_a",
+   "style": "prop",
+   "size": [
+    1024,
+    1024
+   ],
+   "prompt": "A tropical street tree with a thick brown trunk and a wide chunky canopy of green leaves covered in bright red-orange blossoms."
+  },
+  {
+   "id": "prop_tree_palm",
+   "style": "prop",
+   "size": [
+    896,
+    1152
+   ],
+   "prompt": "A tall coconut palm tree with a slender curved trunk and a crown of chunky green fronds and a few coconuts."
+  },
+  {
+   "id": "prop_bench",
+   "style": "prop",
+   "size": [
+    1024,
+    1024
+   ],
+   "prompt": "A park bench with wooden slats and black cast-iron legs and armrests."
+  },
+  {
+   "id": "prop_bin",
+   "style": "prop",
+   "size": [
+    1024,
+    1024
+   ],
+   "prompt": "A green public trash bin with a domed lid and a round opening on a short metal stand."
+  },
+  {
+   "id": "prop_stall",
+   "style": "prop",
+   "size": [
+    1024,
+    1024
+   ],
+   "prompt": "A Vietnamese street food noodle cart with a red and white striped awning, a glass display case, a big steaming aluminium pot, stacked bowls and two small blue plastic stools beside it."
+  },
+  {
+   "id": "prop_booth",
+   "style": "prop",
+   "size": [
+    896,
+    1152
+   ],
+   "prompt": "A narrow futuristic kiosk booth the size of a phone booth, with glowing teal glass panels, dark metal frame, gold trim and a small antenna on the roof."
+  },
+  {
+   "id": "prop_pole",
+   "style": "prop",
+   "size": [
+    768,
+    1280
+   ],
+   "prompt": "A concrete utility pole with a grey transformer box, a street sign bracket and thick tangled bundles of black cables looped near the top."
+  },
+  {
+   "id": "prop_hydrant",
+   "style": "prop",
+   "size": [
+    1024,
+    1024
+   ],
+   "prompt": "A classic red fire hydrant with two side caps and a chain."
+  },
+  {
+   "id": "prop_cone",
+   "style": "prop",
+   "size": [
+    1024,
+    1024
+   ],
+   "prompt": "An orange traffic cone with two white reflective stripes on a square black base."
+  },
+  {
+   "id": "prop_crate",
+   "style": "prop",
+   "size": [
+    1024,
+    1024
+   ],
+   "prompt": "A sturdy wooden shipping crate with reinforced corners and stencil-free plain planks."
+  },
+  {
+   "id": "prop_vending",
+   "style": "prop",
+   "size": [
+    896,
+    1152
+   ],
+   "prompt": "A brightly lit drink vending machine painted red and white with rows of colorful cans behind glass and a coin panel."
+  },
+  {
+   "id": "prop_busstop",
+   "style": "prop",
+   "size": [
+    1024,
+    1024
+   ],
+   "prompt": "A bus stop shelter with a curved translucent roof, a metal frame, a glass back wall with a blank poster panel and a simple bench inside."
+  },
+  {
+   "id": "prop_planter",
+   "style": "prop",
+   "size": [
+    1024,
+    1024
+   ],
+   "prompt": "A square concrete planter box filled with lush tropical plants and pink flowers."
+  },
+  {
+   "id": "prop_watertank",
+   "style": "prop",
+   "size": [
+    1024,
+    1024
+   ],
+   "prompt": "A horizontal stainless steel rooftop water tank lying on a simple angled steel stand."
+  },
+  {
+   "id": "prop_ac",
+   "style": "prop",
+   "size": [
+    1024,
+    1024
+   ],
+   "prompt": "An outdoor air conditioner condenser unit, a white metal box with a large round fan grille on the front."
+  },
+  {
+   "id": "prop_market",
+   "style": "prop",
+   "size": [
+    1024,
+    1024
+   ],
+   "prompt": "A small street market fruit stand with a big faded rainbow parasol, wooden crates full of dragon fruit, mangoes and bananas, and a hanging scale."
+  },
+  {
+   "id": "wpn_pistol",
+   "style": "prop",
+   "size": [
+    1024,
+    1024
+   ],
+   "prompt": "A compact futuristic sci-fi energy pistol seen exactly from the side, matte dark grey body with teal glowing lines and a gold trigger guard, chunky toy-like shape."
+  },
+  {
+   "id": "wpn_smg",
+   "style": "prop",
+   "size": [
+    1024,
+    1024
+   ],
+   "prompt": "A compact futuristic sci-fi submachine gun seen exactly from the side, matte dark grey body with teal glowing lines, a short barrel, a vertical magazine and a folding stock, chunky toy-like shape."
+  },
+  {
+   "id": "wpn_shotgun",
+   "style": "prop",
+   "size": [
+    1024,
+    1024
+   ],
+   "prompt": "A short futuristic sci-fi pump shotgun seen exactly from the side, matte dark grey body with gold accents and a wide barrel, chunky toy-like shape."
+  },
+  {
+   "id": "tex_facade_tube_1",
+   "style": "tex",
+   "size": [
+    800,
+    1280
+   ],
+   "prompt": "A two-floor section cut out of the middle of the front wall of a narrow Vietnamese tube house: pastel yellow plaster wall, on each floor a small balcony with a wrought-iron railing, wooden louvered double doors, potted plants and an air conditioner unit, slightly weathered. The wall continues beyond all four edges of the picture: no roof line, no ground, no sky, no white border or margin.",
+   "meters": [
+    4.2,
+    6.8
+   ]
+  },
+  {
+   "id": "tex_facade_tube_2",
+   "style": "tex",
+   "size": [
+    800,
+    1280
+   ],
+   "prompt": "A two-floor section cut out of the middle of the front wall of a narrow Vietnamese tube house: mint green plaster wall, on each floor a balcony with a white concrete balustrade, blue wooden shutters, hanging laundry and tangled cables, slightly weathered. The wall continues beyond all four edges of the picture: no roof line, no ground, no sky, no white border or margin.",
+   "meters": [
+    4.2,
+    6.8
+   ]
+  },
+  {
+   "id": "tex_facade_tube_3",
+   "style": "tex",
+   "size": [
+    800,
+    1280
+   ],
+   "prompt": "A two-floor section cut out of the middle of the front wall of a narrow Vietnamese tube house: sky blue plaster wall with white trim, tall glass windows with metal grilles, a small balcony with flower pots on each floor. The wall continues beyond all four edges of the picture: no roof line, no ground, no sky, no white border or margin.",
+   "meters": [
+    4.2,
+    6.8
+   ]
+  },
+  {
+   "id": "tex_facade_tube_4",
+   "style": "tex",
+   "size": [
+    800,
+    1280
+   ],
+   "prompt": "A two-floor section cut out of the middle of the front wall of a narrow Vietnamese tube house: coral pink plaster wall, arched windows with green wooden shutters, a tiled balcony with bougainvillea on each floor, slightly weathered. The wall continues beyond all four edges of the picture: no roof line, no ground, no sky, no white border or margin.",
+   "meters": [
+    4.2,
+    6.8
+   ]
+  },
+  {
+   "id": "tex_facade_tube_5",
+   "style": "tex",
+   "size": [
+    800,
+    1280
+   ],
+   "prompt": "A two-floor section cut out of the middle of the front wall of a modern narrow townhouse: cream white wall with dark wood slat panels, large sliding glass doors and a glass balcony railing with plants on each floor. The wall continues beyond all four edges of the picture: no roof line, no ground, no sky, no white border or margin.",
+   "meters": [
+    4.2,
+    6.8
+   ]
+  },
+  {
+   "id": "tex_facade_tube_6",
+   "style": "tex",
+   "size": [
+    800,
+    1280
+   ],
+   "prompt": "A two-floor section cut out of the middle of the front wall of an old narrow shophouse: lavender grey plaster wall with stains, rusty metal window cages on each floor, small balcony with birdcages and a water bottle rack. The wall continues beyond all four edges of the picture: no roof line, no ground, no sky, no white border or margin.",
+   "meters": [
+    4.2,
+    6.8
+   ]
+  },
+  {
+   "id": "tex_facade_glass_1",
+   "style": "tex",
+   "size": [
+    1024,
+    1184
+   ],
+   "prompt": "A section cut out of the middle of the front wall of a modern office tower curtain wall, two floors high: a regular grid of four columns by two rows of tall teal-blue reflective glass panes separated by thin aluminium mullions, with a horizontal spandrel band below each row. The wall continues beyond all four edges of the picture: no roof line, no ground, no sky, no white border or margin.",
+   "meters": [
+    6.8,
+    7.8
+   ]
+  },
+  {
+   "id": "tex_facade_glass_2",
+   "style": "tex",
+   "size": [
+    1024,
+    1184
+   ],
+   "prompt": "A section cut out of the middle of the front wall of a modern office tower, two floors high: a regular grid of four columns by two rows of tall bronze-tinted glass windows set in dark charcoal metal panels with slim vertical fins. The wall continues beyond all four edges of the picture: no roof line, no ground, no sky, no white border or margin.",
+   "meters": [
+    6.8,
+    7.8
+   ]
+  },
+  {
+   "id": "tex_facade_glass_3",
+   "style": "tex",
+   "size": [
+    1024,
+    1184
+   ],
+   "prompt": "A section cut out of the middle of the front wall of a modern hotel tower, two floors high: a regular grid of four columns by two rows of windows in a white concrete grid frame with pale blue glass and small glass balconies. The wall continues beyond all four edges of the picture: no roof line, no ground, no sky, no white border or margin.",
+   "meters": [
+    6.8,
+    7.8
+   ]
+  },
+  {
+   "id": "tex_facade_old_1",
+   "style": "tex",
+   "size": [
+    928,
+    1216
+   ],
+   "prompt": "A two-floor section cut out of the middle of the front wall of a French colonial building in Vietnam: ochre yellow plaster wall with white mouldings, tall arched windows with dark green louvered shutters, slightly weathered. The wall continues beyond all four edges of the picture: no roof line, no ground, no sky, no white border or margin.",
+   "meters": [
+    5.8,
+    7.6
+   ]
+  },
+  {
+   "id": "tex_facade_old_2",
+   "style": "tex",
+   "size": [
+    928,
+    1216
+   ],
+   "prompt": "A two-floor section cut out of the middle of the front wall of an old civic building: pale cream stone wall with pilasters, rectangular windows with green shutters and small iron balconies, moss stains near the ledges. The wall continues beyond all four edges of the picture: no roof line, no ground, no sky, no white border or margin.",
+   "meters": [
+    5.8,
+    7.6
+   ],
+   "floors": 3
+  },
+  {
+   "id": "tex_facade_apart_1",
+   "style": "tex",
+   "size": [
+    1024,
+    1024
+   ],
+   "prompt": "A two-floor section cut out of the middle of the front wall of an old Vietnamese apartment block: weathered beige concrete, a row of balconies enclosed with metal cage extensions, laundry, potted plants, air conditioner units and water stains. The wall continues beyond all four edges of the picture: no roof line, no ground, no sky, no white border or margin.",
+   "meters": [
+    6.2,
+    6.2
+   ]
+  },
+  {
+   "id": "tex_facade_apart_2",
+   "style": "tex",
+   "size": [
+    1024,
+    1024
+   ],
+   "prompt": "A two-floor section cut out of the middle of the front wall of a mid-rise apartment building: light grey concrete with teal painted balcony fronts, sliding windows, air conditioner units and drying racks. The wall continues beyond all four edges of the picture: no roof line, no ground, no sky, no white border or margin.",
+   "meters": [
+    6.2,
+    6.2
+   ]
+  },
+  {
+   "id": "tex_facade_apart_3",
+   "style": "tex",
+   "size": [
+    1024,
+    1024
+   ],
+   "prompt": "A two-floor section cut out of the middle of the front wall of a newer apartment block: white wall with orange accent panels, a regular row of windows with small glass balconies and plants. The wall continues beyond all four edges of the picture: no roof line, no ground, no sky, no white border or margin.",
+   "meters": [
+    6.2,
+    6.2
+   ]
+  },
+  {
+   "id": "tex_facade_warehouse_1",
+   "style": "tex",
+   "size": [
+    1280,
+    960
+   ],
+   "prompt": "A section cut out of the middle of the front wall of an industrial warehouse wall: blue corrugated steel sheets with rust streaks, a band of small dusty windows near the top and a concrete base. The wall continues beyond all four edges of the picture: no roof line, no ground, no sky, no white border or margin.",
+   "meters": [
+    12,
+    9
+   ]
+  },
+  {
+   "id": "tex_facade_warehouse_2",
+   "style": "tex",
+   "size": [
+    1280,
+    960
+   ],
+   "prompt": "A section cut out of the middle of the front wall of an old port warehouse wall: red brick with concrete beams, small steel-framed windows and faded painted stripes, stains and patches. The wall continues beyond all four edges of the picture: no roof line, no ground, no sky, no white border or margin.",
+   "meters": [
+    12,
+    9
+   ]
+  },
+  {
+   "id": "tex_shopfront_1",
+   "style": "tex",
+   "size": [
+    1280,
+    640
+   ],
+   "prompt": "Front elevation of a row of two small Vietnamese street shops at ground level: a noodle restaurant with steel tables and a red signboard, and a motorbike repair shop with tyres and tools and a blue signboard, roll-up shutters half open, colorful awnings. The signboards have simple pictograms only, no letters.",
+   "meters": [
+    8,
+    4
+   ]
+  },
+  {
+   "id": "tex_shopfront_2",
+   "style": "tex",
+   "size": [
+    1280,
+    640
+   ],
+   "prompt": "Front elevation of a row of two small Vietnamese street shops at ground level: a cafe with wooden stools, plants and a yellow signboard with a coffee cup pictogram, and a phone shop with a bright white interior and a green signboard with a phone pictogram. No letters.",
+   "meters": [
+    8,
+    4
+   ]
+  },
+  {
+   "id": "tex_shopfront_3",
+   "style": "tex",
+   "size": [
+    1280,
+    640
+   ],
+   "prompt": "Front elevation of a row of two small Vietnamese street shops at ground level: a convenience store crowded with snacks and drink crates under a striped awning, and a pharmacy with a green cross sign and glass counters. No letters.",
+   "meters": [
+    8,
+    4
+   ]
+  },
+  {
+   "id": "tex_shopfront_4",
+   "style": "tex",
+   "size": [
+    1280,
+    640
+   ],
+   "prompt": "Front elevation of a row of two small Vietnamese street shops at ground level: a tailor shop with mannequins and fabric rolls, and a fruit shop with crates of tropical fruit spilling onto the pavement, hand-painted pictogram signboards, no letters.",
+   "meters": [
+    8,
+    4
+   ],
+   "signs": [
+    {
+     "box": [
+      173,
+      96,
+      551,
+      167
+     ],
+     "text": "VẢI • MAY ĐO"
+    },
+    {
+     "box": [
+      697,
+      96,
+      1137,
+      169
+     ],
+     "text": "TRÁI CÂY TƯƠI"
+    },
+    {
+     "box": [
+      152,
+      462,
+      226,
+      566
+     ],
+     "text": "MAY/ĐO/LẤY/NGAY"
+    },
+    {
+     "box": [
+      677,
+      479,
+      742,
+      565
+     ],
+     "text": "XOÀI/CAM/ỔI"
+    }
+   ]
+  },
+  {
+   "id": "tex_shopfront_5",
+   "style": "tex",
+   "size": [
+    1280,
+    640
+   ],
+   "prompt": "Front elevation of the ground floor of a modern office tower: a glass lobby entrance with a revolving door, polished dark stone cladding, slim metal canopy and planters.",
+   "meters": [
+    8,
+    4
+   ]
+  },
+  {
+   "id": "tex_shopfront_6",
+   "style": "tex",
+   "size": [
+    1280,
+    640
+   ],
+   "prompt": "Front elevation of the ground floor of a warehouse: two large grey roll-up loading doors with yellow and black hazard stripes, a small side door and stacked pallets.",
+   "meters": [
+    8,
+    4
+   ]
+  },
+  {
+   "id": "tex_road_asphalt",
+   "style": "tex",
+   "size": [
+    1024,
+    1024
+   ],
+   "prompt": "Seamless top-down texture of dark grey asphalt road surface with fine gravel grain, a few hairline cracks and subtle patches, no markings.",
+   "meters": [
+    6,
+    6
+   ]
+  },
+  {
+   "id": "tex_sidewalk",
+   "style": "tex",
+   "size": [
+    1024,
+    1024
+   ],
+   "prompt": "Seamless top-down texture of a sidewalk paved with small square terracotta and grey patterned paving tiles in a repeating grid, slightly worn.",
+   "meters": [
+    4,
+    4
+   ]
+  },
+  {
+   "id": "tex_park_ground",
+   "style": "tex",
+   "size": [
+    1024,
+    1024
+   ],
+   "prompt": "Seamless top-down texture of short lush green tropical lawn grass with tiny clover patches.",
+   "meters": [
+    5,
+    5
+   ],
+   "mean": "#5a7040",
+   "contrast": 2.4
+  },
+  {
+   "id": "tex_roof",
+   "style": "tex",
+   "size": [
+    1024,
+    1024
+   ],
+   "prompt": "Seamless top-down texture of a flat concrete rooftop with waterproofing patches, faint stains and a few thin seams.",
+   "meters": [
+    8,
+    8
+   ]
+  },
+  {
+   "id": "tex_billboard_1",
+   "style": "ad",
+   "size": [
+    1280,
+    640
+   ],
+   "prompt": "A luxurious wooden spool wound with shining golden silk thread, one glowing golden thread curling elegantly away from it, on a deep dark teal background.",
+   "title": "SỢI VÀNG",
+   "line": "Dệt nên ngày mới",
+   "bg": "#0d5c63",
+   "meters": [
+    12,
+    6
+   ]
+  },
+  {
+   "id": "tex_billboard_2",
+   "style": "ad",
+   "size": [
+    1280,
+    640
+   ],
+   "prompt": "A white passenger jet climbing steeply past a red-and-white striped lighthouse above soft clouds at dusk, on a deep purple and magenta evening sky background.",
+   "title": "HẢI ĐĂNG AIR",
+   "line": "Bay qua mọi rìa",
+   "bg": "#3a1a4a",
+   "meters": [
+    12,
+    6
+   ]
+  },
+  {
+   "id": "tex_billboard_3",
+   "style": "ad",
+   "size": [
+    1280,
+    640
+   ],
+   "prompt": "A tall glass of iced lotus tea with ice cubes, a pink lotus flower and a round green lotus leaf beside it, fresh water droplets, on a deep dark green background.",
+   "title": "TRÀ SEN SỐ 9",
+   "line": "Tươi như bản gốc",
+   "bg": "#12331f",
+   "meters": [
+    12,
+    6
+   ]
+  },
+  {
+   "id": "tex_billboard_4",
+   "style": "ad",
+   "size": [
+    1280,
+    640
+   ],
+   "prompt": "A soft glowing white cloud with five rising cyan signal bars and thin luminous network lines connecting small dots, on a deep navy blue night background.",
+   "title": "MÂY VIỄN THÔNG",
+   "line": "Không một nhịp trễ",
+   "bg": "#0e2144",
+   "meters": [
+    12,
+    6
+   ]
+  },
+  {
+   "id": "tex_billboard_5",
+   "style": "ad",
+   "size": [
+    1280,
+    640
+   ],
+   "prompt": "Neat stacks of shiny gold coins next to a polished wooden weaving shuttle wrapped in ivory thread, on a deep dark burgundy red background.",
+   "title": "THOI BANK",
+   "line": "Tiền luôn khớp",
+   "bg": "#4a0d1a",
+   "meters": [
+    12,
+    6
+   ]
+  },
+  {
+   "id": "tex_billboard_6",
+   "style": "ad",
+   "size": [
+    1280,
+    640
+   ],
+   "prompt": "A sleek teal electric motor scooter seen from the side with motion streaks and a small swallow bird gliding above it, on a deep dark purple background with faint neon alley lights.",
+   "title": "XE ĐIỆN ÉN",
+   "line": "Lướt êm trong hẻm",
+   "bg": "#2a0f3a",
+   "meters": [
+    12,
+    6
+   ]
+  },
+  {
+   "id": "tex_billboard_7",
+   "style": "ad",
+   "size": [
+    1280,
+    640
+   ],
+   "prompt": "A calm mysterious figure seen from the chest up wearing an ivory white hooded coat and a smooth featureless white oval mask with one thin vertical gold line, fine golden threads radiating behind it, on a very dark violet-black background.",
+   "title": "KHUNG CỬI",
+   "line": "Mọi thứ đều ổn",
+   "bg": "#17121f",
+   "meters": [
+    12,
+    6
+   ]
+  },
+  {
+   "id": "tex_billboard_8",
+   "style": "ad",
+   "size": [
+    1280,
+    640
+   ],
+   "prompt": "A steaming red bowl of instant noodles with a soft-boiled egg, green herbs, sliced chili and a pair of chopsticks lifting noodles, on a rich dark red background.",
+   "title": "MÌ GÓI BA CÔ",
+   "line": "Ba phút, một đời",
+   "bg": "#7a1620",
+   "meters": [
+    12,
+    6
+   ]
+  },
+  {
+   "id": "ui_keyart",
+   "style": "key",
+   "size": [
+    1664,
+    928
+   ],
+   "prompt": "Cinematic key art for an open-world video game, wide shot: a young woman delivery rider in an orange bomber jacket and teal backpack riding a teal motor scooter down a rain-slicked street of a dense tropical Southeast Asian megacity at dusk, narrow colorful tube houses, glowing neon shop signs, tangled power lines, palm trees, warm orange and teal light. In the distance a colossal slender tower rises above the skyline, and the far edge of the city is dissolving into glowing teal, magenta and gold pixel shards and a wireframe grid in the sky. Stylized 3D render, dramatic lighting, volumetric haze, highly detailed, no text, no logo.",
+   "mirror": true,
+   "quads": [
+    {
+     "quad": [
+      [
+       1234,
+       176
+      ],
+      [
+       1260,
+       178
+      ],
+      [
+       1268,
+       288
+      ],
+      [
+       1242,
+       287
+      ]
+     ],
+     "text": "P/H/Ở",
+     "paper": "#c93a2c",
+     "ink": "#f6ebdd",
+     "pad": 0.08,
+     "gap": 1.08
+    },
+    {
+     "quad": [
+      [
+       1351,
+       670
+      ],
+      [
+       1428,
+       667
+      ],
+      [
+       1452,
+       716
+      ],
+      [
+       1370,
+       719
+      ]
+     ],
+     "text": "59-X1/247.08",
+     "paper": "#7a5c46",
+     "ink": "#0c0a0a",
+     "pad": 0.1,
+     "gap": 1.1
+    },
+    {
+     "quad": [
+      [
+       258,
+       492
+      ],
+      [
+       291,
+       513
+      ],
+      [
+       283,
+       586
+      ],
+      [
+       249,
+       571
+      ]
+     ],
+     "text": "CÀ/PHÊ",
+     "paper": "#1fae8a",
+     "ink": "#ece6b4",
+     "pad": 0.12,
+     "gap": 1.25,
+     "blur": 0.8
+    },
+    {
+     "quad": [
+      [
+       887,
+       642
+      ],
+      [
+       932,
+       642
+      ],
+      [
+       932,
+       676
+      ],
+      [
+       887,
+       676
+      ]
+     ],
+     "text": "BIA",
+     "paper": "#8a2a25",
+     "ink": "#e3bfae",
+     "pad": 0.14,
+     "blur": 1.3
+    }
+   ]
+  }
+ ]
+}

@@ -1,0 +1,247 @@
+{
+ "textures": {
+  "tex_facade_tube_1": {
+   "url": "assets/tex/tex_facade_tube_1.jpg",
+   "meters": [
+    4.95,
+    6.8
+   ]
+  },
+  "tex_billboard_6": {
+   "url": "assets/tex/tex_billboard_6.jpg",
+   "meters": [
+    12,
+    6
+   ]
+  },
+  "tex_facade_tube_2": {
+   "url": "assets/tex/tex_facade_tube_2.jpg",
+   "meters": [
+    5.62,
+    6.8
+   ]
+  },
+  "tex_facade_tube_3": {
+   "url": "assets/tex/tex_facade_tube_3.jpg",
+   "meters": [
+    5.77,
+    6.8
+   ]
+  },
+  "tex_facade_tube_4": {
+   "url": "assets/tex/tex_facade_tube_4.jpg",
+   "meters": [
+    6.84,
+    6.8
+   ]
+  },
+  "tex_facade_tube_5": {
+   "url": "assets/tex/tex_facade_tube_5.jpg",
+   "meters": [
+    5.33,
+    6.8
+   ]
+  },
+  "tex_facade_tube_6": {
+   "url": "assets/tex/tex_facade_tube_6.jpg",
+   "meters": [
+    5.77,
+    6.8
+   ]
+  },
+  "tex_facade_glass_1": {
+   "url": "assets/tex/tex_facade_glass_1.jpg",
+   "meters": [
+    6.68,
+    7.8
+   ]
+  },
+  "tex_facade_glass_2": {
+   "url": "assets/tex/tex_facade_glass_2.jpg",
+   "meters": [
+    7.28,
+    7.8
+   ]
+  },
+  "tex_facade_glass_3": {
+   "url": "assets/tex/tex_facade_glass_3.jpg",
+   "meters": [
+    4.82,
+    3.9
+   ]
+  },
+  "tex_facade_old_1": {
+   "url": "assets/tex/tex_facade_old_1.jpg",
+   "meters": [
+    7.87,
+    7.6
+   ]
+  },
+  "tex_facade_old_2": {
+   "url": "assets/tex/tex_facade_old_2.jpg",
+   "meters": [
+    9.57,
+    11.4
+   ]
+  },
+  "tex_facade_apart_1": {
+   "url": "assets/tex/tex_facade_apart_1.jpg",
+   "meters": [
+    14.08,
+    6.2
+   ]
+  },
+  "tex_facade_apart_2": {
+   "url": "assets/tex/tex_facade_apart_2.jpg",
+   "meters": [
+    10.79,
+    6.2
+   ]
+  },
+  "tex_facade_apart_3": {
+   "url": "assets/tex/tex_facade_apart_3.jpg",
+   "meters": [
+    3.01,
+    6.2
+   ]
+  },
+  "tex_facade_warehouse_1": {
+   "url": "assets/tex/tex_facade_warehouse_1.jpg",
+   "meters": [
+    12.0,
+    9.0
+   ]
+  },
+  "tex_facade_warehouse_2": {
+   "url": "assets/tex/tex_facade_warehouse_2.jpg",
+   "meters": [
+    10.67,
+    4.5
+   ]
+  },
+  "tex_shopfront_1": {
+   "url": "assets/tex/tex_shopfront_1.jpg",
+   "meters": [
+    7.93,
+    4
+   ]
+  },
+  "tex_shopfront_2": {
+   "url": "assets/tex/tex_shopfront_2.jpg",
+   "meters": [
+    8.14,
+    4
+   ]
+  },
+  "tex_shopfront_3": {
+   "url": "assets/tex/tex_shopfront_3.jpg",
+   "meters": [
+    8.78,
+    4
+   ]
+  },
+  "tex_shopfront_4": {
+   "url": "assets/tex/tex_shopfront_4.jpg",
+   "meters": [
+    7.54,
+    4
+   ]
+  },
+  "tex_shopfront_5": {
+   "url": "assets/tex/tex_shopfront_5.jpg",
+   "meters": [
+    6.1,
+    4
+   ]
+  },
+  "tex_shopfront_6": {
+   "url": "assets/tex/tex_shopfront_6.jpg",
+   "meters": [
+    8.22,
+    4
+   ]
+  },
+  "tex_road_asphalt": {
+   "url": "assets/tex/tex_road_asphalt.jpg",
+   "meters": [
+    6,
+    6
+   ]
+  },
+  "tex_sidewalk": {
+   "url": "assets/tex/tex_sidewalk.jpg",
+   "meters": [
+    4,
+    4
+   ]
+  },
+  "tex_park_ground": {
+   "url": "assets/tex/tex_park_ground.jpg",
+   "meters": [
+    5,
+    5
+   ]
+  },
+  "tex_roof": {
+   "url": "assets/tex/tex_roof.jpg",
+   "meters": [
+    8,
+    8
+   ]
+  },
+  "tex_billboard_1": {
+   "url": "assets/tex/tex_billboard_1.jpg",
+   "meters": [
+    12,
+    6
+   ]
+  },
+  "tex_billboard_2": {
+   "url": "assets/tex/tex_billboard_2.jpg",
+   "meters": [
+    12,
+    6
+   ]
+  },
+  "tex_billboard_3": {
+   "url": "assets/tex/tex_billboard_3.jpg",
+   "meters": [
+    12,
+    6
+   ]
+  },
+  "tex_billboard_4": {
+   "url": "assets/tex/tex_billboard_4.jpg",
+   "meters": [
+    12,
+    6
+   ]
+  },
+  "tex_billboard_5": {
+   "url": "assets/tex/tex_billboard_5.jpg",
+   "meters": [
+    12,
+    6
+   ]
+  },
+  "tex_billboard_7": {
+   "url": "assets/tex/tex_billboard_7.jpg",
+   "meters": [
+    12,
+    6
+   ]
+  },
+  "tex_billboard_8": {
+   "url": "assets/tex/tex_billboard_8.jpg",
+   "meters": [
+    12,
+    6
+   ]
+  }
+ },
+ "images": {
+  "ui_keyart": {
+   "url": "assets/tex/ui_keyart.jpg"
+  }
+ }
+}

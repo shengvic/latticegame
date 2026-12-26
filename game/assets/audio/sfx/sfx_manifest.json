@@ -1,0 +1,177 @@
+{
+ "sfx_pistol": {
+  "url": "assets/audio/sfx/sfx_pistol.mp3",
+  "volume": 0.85,
+  "loop": false
+ },
+ "sfx_smg": {
+  "url": "assets/audio/sfx/sfx_smg.mp3",
+  "volume": 0.75,
+  "loop": false
+ },
+ "sfx_shotgun": {
+  "url": "assets/audio/sfx/sfx_shotgun.mp3",
+  "volume": 0.95,
+  "loop": false
+ },
+ "sfx_reload": {
+  "url": "assets/audio/sfx/sfx_reload.mp3",
+  "volume": 0.7,
+  "loop": false
+ },
+ "sfx_empty": {
+  "url": "assets/audio/sfx/sfx_empty.mp3",
+  "volume": 0.6,
+  "loop": false
+ },
+ "sfx_punch": {
+  "url": "assets/audio/sfx/sfx_punch.mp3",
+  "volume": 0.8,
+  "loop": false
+ },
+ "sfx_hit": {
+  "url": "assets/audio/sfx/sfx_hit.mp3",
+  "volume": 0.7,
+  "loop": false
+ },
+ "sfx_derez": {
+  "url": "assets/audio/sfx/sfx_derez.mp3",
+  "volume": 0.8,
+  "loop": false
+ },
+ "sfx_explosion": {
+  "url": "assets/audio/sfx/sfx_explosion.mp3",
+  "volume": 1.0,
+  "loop": false
+ },
+ "sfx_crash_light": {
+  "url": "assets/audio/sfx/sfx_crash_light.mp3",
+  "volume": 0.7,
+  "loop": false
+ },
+ "sfx_crash_heavy": {
+  "url": "assets/audio/sfx/sfx_crash_heavy.mp3",
+  "volume": 0.9,
+  "loop": false
+ },
+ "sfx_glass": {
+  "url": "assets/audio/sfx/sfx_glass.mp3",
+  "volume": 0.7,
+  "loop": false
+ },
+ "sfx_horn_car": {
+  "url": "assets/audio/sfx/sfx_horn_car.mp3",
+  "volume": 0.7,
+  "loop": false
+ },
+ "sfx_horn_scooter": {
+  "url": "assets/audio/sfx/sfx_horn_scooter.mp3",
+  "volume": 0.6,
+  "loop": false
+ },
+ "sfx_siren": {
+  "url": "assets/audio/sfx/sfx_siren.wav",
+  "volume": 0.6,
+  "loop": true
+ },
+ "sfx_skid": {
+  "url": "assets/audio/sfx/sfx_skid.wav",
+  "volume": 0.5,
+  "loop": true
+ },
+ "sfx_door": {
+  "url": "assets/audio/sfx/sfx_door.mp3",
+  "volume": 0.7,
+  "loop": false
+ },
+ "sfx_pickup": {
+  "url": "assets/audio/sfx/sfx_pickup.mp3",
+  "volume": 0.7,
+  "loop": false
+ },
+ "sfx_cash": {
+  "url": "assets/audio/sfx/sfx_cash.mp3",
+  "volume": 0.7,
+  "loop": false
+ },
+ "sfx_ui_click": {
+  "url": "assets/audio/sfx/sfx_ui_click.mp3",
+  "volume": 0.6,
+  "loop": false
+ },
+ "sfx_ui_open": {
+  "url": "assets/audio/sfx/sfx_ui_open.mp3",
+  "volume": 0.6,
+  "loop": false
+ },
+ "sfx_mission_start": {
+  "url": "assets/audio/sfx/sfx_mission_start.mp3",
+  "volume": 0.8,
+  "loop": false
+ },
+ "sfx_mission_pass": {
+  "url": "assets/audio/sfx/sfx_mission_pass.mp3",
+  "volume": 0.9,
+  "loop": false
+ },
+ "sfx_mission_fail": {
+  "url": "assets/audio/sfx/sfx_mission_fail.mp3",
+  "volume": 0.8,
+  "loop": false
+ },
+ "sfx_glitch": {
+  "url": "assets/audio/sfx/sfx_glitch.mp3",
+  "volume": 0.6,
+  "loop": false
+ },
+ "sfx_dash": {
+  "url": "assets/audio/sfx/sfx_dash.mp3",
+  "volume": 0.8,
+  "loop": false
+ },
+ "sfx_overclock_in": {
+  "url": "assets/audio/sfx/sfx_overclock_in.mp3",
+  "volume": 0.8,
+  "loop": false
+ },
+ "sfx_overclock_out": {
+  "url": "assets/audio/sfx/sfx_overclock_out.mp3",
+  "volume": 0.8,
+  "loop": false
+ },
+ "sfx_footstep": {
+  "url": "assets/audio/sfx/sfx_footstep.mp3",
+  "volume": 0.35,
+  "loop": false
+ },
+ "sfx_rain_loop": {
+  "url": "assets/audio/sfx/sfx_rain_loop.wav",
+  "volume": 0.5,
+  "loop": true
+ },
+ "sfx_city_loop": {
+  "url": "assets/audio/sfx/sfx_city_loop.wav",
+  "volume": 0.35,
+  "loop": true
+ },
+ "sfx_engine_car_loop": {
+  "url": "assets/audio/sfx/sfx_engine_car_loop.wav",
+  "volume": 0.5,
+  "loop": true
+ },
+ "sfx_engine_scooter_loop": {
+  "url": "assets/audio/sfx/sfx_engine_scooter_loop.wav",
+  "volume": 0.45,
+  "loop": true
+ },
+ "sfx_trace_up": {
+  "url": "assets/audio/sfx/sfx_trace_up.mp3",
+  "volume": 0.8,
+  "loop": false
+ },
+ "sfx_trace_clear": {
+  "url": "assets/audio/sfx/sfx_trace_clear.mp3",
+  "volume": 0.8,
+  "loop": false
+ }
+}

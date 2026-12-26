@@ -1,0 +1,46 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><title>clips</title>
+<style>body{margin:0;background:#5b6470;overflow:hidden}.lb{position:absolute;color:#fff;font:600 15px system-ui;text-shadow:0 1px 2px #000}</style>
+<script type="importmap">{"imports":{"three":"/node_modules/three/build/three.module.js","three/addons/":"/node_modules/three/examples/jsm/"}}</script>
+</head><body><script type="module">
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
+const q = new URLSearchParams(location.search);
+const W = +(q.get('w') || 1500), Hh = +(q.get('h') || 1300), yaw = (+(q.get('yaw') || 30)) * Math.PI / 180;
+const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+renderer.setSize(W, Hh); document.body.appendChild(renderer.domElement);
+const scene = new THREE.Scene(); scene.background = new THREE.Color(0x5b6470);
+scene.add(new THREE.HemisphereLight(0xffffff, 0x444a55, 2.2));
+const sun = new THREE.DirectionalLight(0xffffff, 2.0); sun.position.set(3, 6, 5); scene.add(sun);
+const order = ['idle', 'walk', 'run', 'punch', 'aim', 'shoot', 'hit', 'die', 'drive', 'ride'];
+const samples = +(q.get('n') || 4), cellW = 1.45, cellH = 2.25, blockW = samples * cellW + 0.6, perRow = 2;
+try {
+  const gltf = await new GLTFLoader().loadAsync(q.get('glb'));
+  const clips = Object.fromEntries(gltf.animations.map(c => [c.name, c]));
+  const names = order.filter(n => clips[n]).concat(gltf.animations.map(c => c.name).filter(n => !order.includes(n)));
+  const rows = Math.ceil(names.length / perRow);
+  const totalW = perRow * blockW, totalH = rows * cellH;
+  const cam = new THREE.OrthographicCamera(-totalW / 2 - 0.3, totalW / 2 + 0.3, totalH / 2 + 0.2, -totalH / 2 - 0.2, 0.1, 100);
+  cam.position.set(0, 0, 30); cam.lookAt(0, 0, 0);
+  const tilt = new THREE.Group(); tilt.rotation.x = 0.18; scene.add(tilt);
+  names.forEach((name, i) => {
+    const bx = (i % perRow) * blockW - totalW / 2 + 0.6, by = totalH / 2 - (Math.floor(i / perRow) + 1) * cellH + 0.2;
+    const clip = clips[name];
+    for (let s = 0; s < samples; s++) {
+      const m = SkeletonUtils.clone(gltf.scene);
+      const g = new THREE.Group(); g.add(m); g.position.set(bx + s * cellW + 0.4, by, 0); g.rotation.y = yaw; tilt.add(g);
+      const mixer = new THREE.AnimationMixer(m); const act = mixer.clipAction(clip); act.play();
+      const oneShot = ['die', 'punch', 'hit', 'shoot'].includes(name); mixer.setTime(clip.duration * (samples === 1 ? 0 : (oneShot ? s / (samples - 1) : s / samples)) * 0.999);
+      const floor = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.01, 1.1), new THREE.MeshBasicMaterial({ color: 0x3d444e })); floor.position.y = -0.006; g.add(floor);
+    }
+    const lb = document.createElement('div'); lb.className = 'lb'; lb.textContent = `${name} (${clip.duration.toFixed(2)}s)`;
+    const p = new THREE.Vector3(bx - 0.3, by + cellH - 0.45, 0).project(cam);
+    lb.style.left = ((p.x * 0.5 + 0.5) * W) + 'px'; lb.style.top = ((-p.y * 0.5 + 0.5) * Hh) + 'px'; document.body.appendChild(lb);
+  });
+  scene.updateMatrixWorld(true);
+  renderer.render(scene, cam);
+  let tris = 0; gltf.scene.traverse(o => { if (o.isMesh) tris += (o.geometry.index ? o.geometry.index.count : o.geometry.attributes.position.count) / 3; });
+  window.__info = { clips: gltf.animations.map(c => [c.name, +c.duration.toFixed(2), c.tracks.length]), tris };
+} catch (e) { window.__info = { error: String(e && e.stack || e) }; }
+document.title = 'done';
+</script></body></html>
