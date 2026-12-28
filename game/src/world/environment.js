@@ -1,8 +1,11 @@
 import { Color, DirectionalLight, HemisphereLight, Mesh, SphereGeometry, BackSide, MeshBasicNodeMaterial, Vector3 } from 'three/webgpu';
-import { Fn, vec2, vec3, float, floor, fract, mix, max, dot, smoothstep, pow, positionWorld, cameraPosition, normalize, exp, fog, sin, abs, clamp, step } from 'three/tsl';
 import { TIME } from '../core/config.js';
+import { calmFlashes } from '../fx/flash-guard.js';
 import { clamp as clampN, lerp, smoothstep as smoothstepN } from '../core/math.js';
-import { U, skyGradient, valueNoise } from './tsl/common.js';
+import { setMarch } from './tsl/reflect.js';
+import { U, setLite, SkyEnvironmentNode, createAirNode } from './tsl/common.js';
+import { skyDome } from './tsl/sky.js';
+import { SkyLight } from './sky-light.js';
 
 /**
  * Day/night cycle, sun/moon light with a shadow map that follows the player, sky dome, fog and weather state.
@@ -31,6 +34,9 @@ const WEATHER = {
 	clear: { rain: 0, clouds: 0.38, fog: 1, dim: 1, wind: 0.3 },
 	rain: { rain: 1, clouds: 0.95, fog: 2.1, dim: 0.42, wind: 0.8 }
 };
+
+/** Share of the hemisphere light that stays beside the light of the sky map: [ day, night ]. */
+const HEMI = [ 0.8, 0.68 ];
 
 export class Environment {
 
@@ -66,15 +72,37 @@ export class Environment {
 		this.dome.frustumCulled = false; this.dome.renderOrder = - 10; this.dome.name = 'sky';
 		scene.add( this.dome );
 
-		const dist = positionWorld.sub( cameraPosition ).length();
-		const dir = positionWorld.sub( cameraPosition ).div( max( dist, 0.01 ) );
-		const d = dist.mul( U.fogDensity ).mul( smoothstep( 400, 0, positionWorld.y ).mul( 0.55 ).add( 0.45 ) );
-		scene.fogNode = fog( skyGradient( normalize( vec3( dir.x, max( dir.y, 0.015 ), dir.z ) ) ), float( 1 ).sub( exp( d.mul( d ).negate() ) ) );
-
-		this._k = {};
+		scene.fogNode = createAirNode();
+		this._skyNode = new SkyEnvironmentNode();
+		this.build( q.detail === 0 );
+		/** Draws the sky map that reflections and coloured ambient light come from. */
+		this.skyLight = new SkyLight( game );
+		const core = game.world?.city?.landmarks.coreTower;
+		if ( core ) U.tower.value.set( core.x, core.height + 0.14, core.z );
+		/** The loom's pulse: seconds since it left the tower, < 0 = at rest. */
+		this._pulse = - 1;
+		game.events.on( 'trace:change', ( e ) => { if ( e.level > e.previous ) this.pulse( 0.5 + e.level * 0.1 ); } );
+		/** Unbreathed, eased TRACE share 0..1 behind `U.weave`. */
+		this.weaveLevel = 0;
+		this._real = 0;
 		this._apply();
 
 	}
+
+	/** Which build of the shaders is made and drawn from now on: low (`lite`) leaves out the dear parts, the light of the sky map on standard materials and the lights of effects. */
+	build( lite ) {
+
+		setLite( lite );
+		this.scene.environmentNode = lite ? null : this._skyNode;
+		const lights = this.game.render.fxLights;
+		if ( lights ) for ( const l of lights ) l.visible = ! lite;
+
+	}
+
+	/** The preset on the screen; while another one is being prepared this is not yet game.quality. */
+	get quality() { return this.game.render.shown ?? this.game.quality; }
+
+	get lite() { return this.quality.detail === 0; }
 
 	/** @param {number} h hour 0..24 */
 	setTimeOfDay( h ) { this.hour = ( ( h % 24 ) + 24 ) % 24; this._apply(); }
@@ -109,20 +137,57 @@ export class Environment {
 		}
 
 		const w = this.weather, t = WEATHER[ w.target ], s = dt * w.rate;
-		const go = ( a, b ) => a + clampN( b - a, - s, s );
-		w.rain = go( w.rain, t.rain ); w.clouds = go( w.clouds, t.clouds ); w.dim = go( w.dim, t.dim ); w.wind = go( w.wind, t.wind ); w.fog = go( w.fog, t.fog );
+		w.rain = towards( w.rain, t.rain, s ); w.clouds = towards( w.clouds, t.clouds, s ); w.dim = towards( w.dim, t.dim, s ); w.wind = towards( w.wind, t.wind, s ); w.fog = towards( w.fog, t.fog, s );
 		// streets soak quickly and dry slowly
 		w.wet = clampN( w.wet + ( w.rain > 0.2 ? dt / 14 : - dt / 70 ), 0, 1 );
 		if ( Math.abs( w.rain - t.rain ) < 0.01 ) w.type = w.target;
 
 	}
 
-	/** Per frame: uniforms, light placement around the focus point. */
-	update( focus ) {
+	/**
+	 * `U.weave` from the TRACE level and `U.stretch` from the time scale, eased in real time so that both also settle while
+	 * time itself is slow. The breath is far too slow (9 s) and too small to count as flashing.
+	 */
+	_driveWeave( rawDt ) {
 
+		const g = this.game, level = g.systems.trace?.level ?? 0;
+		this._real += rawDt;
+		const goal = level / 5, k = goal > this.weaveLevel ? 1.1 : 0.35;
+		this.weaveLevel += ( goal - this.weaveLevel ) * ( 1 - Math.exp( - rawDt * k ) );
+		if ( Math.abs( goal - this.weaveLevel ) < 0.002 ) this.weaveLevel = goal;
+		const breath = Math.sin( this._real * 0.7 ) * 0.5 + 0.5;
+		U.weave.value = clampN( this.weaveLevel * ( 0.9 + breath * 0.1 ), 0, 1 );
+		// the time scale is 1 in normal play and about 0.35 in Overclock
+		const stretch = g.state === 'menu' ? 0 : clampN( ( 1 - g.timeScale ) / 0.6, 0, 1 );
+		U.stretch.value += ( stretch - U.stretch.value ) * ( 1 - Math.exp( - rawDt * 5 ) );
+		if ( Math.abs( stretch - U.stretch.value ) < 0.002 ) U.stretch.value = stretch;
+
+	}
+
+	/** Sends a ring of light out from the Core Tower over windows, lamps and threads. @param strength 0..1 */
+	pulse( strength = 1 ) { this._pulse = 0; this._pulsePower = strength * ( calmFlashes( this.game ) ? 0.45 : 1 ); }
+
+	/** The ring crosses the city in about six seconds and swells and fades with distance: at any place a slow rise and fall, no flash. */
+	_drivePulse( rawDt ) {
+
+		if ( this._pulse < 0 ) return;
+		this._pulse += rawDt;
+		const t = this._pulse / 6.5;
+		if ( t >= 1 ) { this._pulse = - 1; U.pulseGain.value = 0; return; }
+		U.pulse.value = t * 900;
+		U.pulseGain.value = this._pulsePower * Math.min( 1, t * 8 ) * ( 1 - t ) ** 0.6;
+
+	}
+
+	/** Per frame: uniforms, light placement around the focus point. */
+	update( focus, rawDt = 1 / 60 ) {
+
+		this._driveWeave( rawDt );
+		this._drivePulse( rawDt );
 		this._apply();
+		U.detail.value = this.quality.detail; setMarch( this.quality.mirror ); U.far.value = this.quality.drawDistance;
 		// fog closes exactly at the preset's draw distance so chunks never pop; from high up the air is clearer
-		U.fogDensity.value = Math.max( 1.5 / this.game.quality.drawDistance, 0.0014 * this._fog ) * lerp( 1, 0.4, smoothstepN( 90, 420, this.game.render.camera.position.y ) );
+		U.fogDensity.value = Math.max( 1.5 / this.quality.drawDistance, 0.0014 * this._fog ) * lerp( 1, 0.4, smoothstepN( 90, 420, this.game.render.camera.position.y ) );
 		const { sun } = this, range = sun.shadow.camera.right, texel = range * 2 / sun.shadow.mapSize.x;
 		// Snap the shadow frustum to whole texels in light space so edges do not crawl while moving.
 		const d = this.lightDir;
@@ -134,6 +199,7 @@ export class Environment {
 		sun.position.copy( sun.target.position ).addScaledVector( d, 330 );
 		sun.target.updateMatrixWorld(); sun.updateMatrixWorld();
 		this.dome.position.copy( this.game.render.camera.position );
+		this.skyLight.update( rawDt );
 
 	}
 
@@ -142,13 +208,11 @@ export class Environment {
 		const h = this.hour, w = this.weather;
 		let i = 0;
 		while ( i < KEYS.length - 2 && KEYS[ i + 1 ][ 0 ] <= h ) i ++;
-		const a = KEYS[ i ], b = KEYS[ i + 1 ], t = clampN( ( h - a[ 0 ] ) / ( b[ 0 ] - a[ 0 ] ), 0, 1 );
-		const col = ( out, k, m = 1 ) => out.setRGB( lerp( a[ k ][ 0 ], b[ k ][ 0 ], t ) * m, lerp( a[ k ][ 1 ], b[ k ][ 1 ], t ) * m, lerp( a[ k ][ 2 ], b[ k ][ 2 ], t ) * m );
-		const num = ( k ) => lerp( a[ k ], b[ k ], t );
+		_from = KEYS[ i ]; _to = KEYS[ i + 1 ]; _mix = clampN( ( h - _from[ 0 ] ) / ( _to[ 0 ] - _from[ 0 ] ), 0, 1 );
 		const grey = 1 - w.dim;
 
 		col( U.zenith.value, 1, lerp( 1, 0.55, grey ) ); col( U.horizon.value, 2, lerp( 1, 0.6, grey ) ); col( U.glow.value, 3, 1 - grey );
-		if ( grey > 0 ) for ( const c of [ U.zenith.value, U.horizon.value ] ) { const l = ( c.r + c.g + c.b ) / 3; c.lerp( _tmp.setRGB( l * 0.95, l, l * 1.08 ), grey * 0.8 ); }
+		if ( grey > 0 ) { overcast( U.zenith.value, grey ); overcast( U.horizon.value, grey ); }
 
 		const sunA = ( h - 6 ) / 12 * Math.PI;
 		U.sunDir.value.set( Math.cos( sunA ), Math.sin( sunA ) * 0.9, 0.42 ).normalize();
@@ -160,63 +224,47 @@ export class Environment {
 		col( this.sun.color, 4 ); this.sun.intensity = num( 5 ) * lerp( 1, 0.12, grey );
 		U.sunColor.value.copy( this.sun.color ).multiplyScalar( day ? this.sun.intensity / 4 : 0 );
 		col( this.hemi.color, 6 ); col( this.hemi.groundColor, 7 ); this.hemi.intensity = num( 8 ) * 1.75 * lerp( 1, 0.85, grey );
+		// the ground sends the ambient light back up; reflections and the undersides of things show it
+		const g = this.hemi.groundColor, gi = this.hemi.intensity * 0.07;
+		U.ground.value.setRGB( g.r * gi, g.g * gi, g.b * gi );
+		// the sky map brings the coloured half of the ambient light
+		if ( ! this.lite ) this.hemi.intensity *= lerp( HEMI[ 0 ], HEMI[ 1 ], num( 10 ) );
 		this.exposure = num( 9 ) * lerp( 1, 1.12, grey );
 		this.night = clampN( num( 10 ) + grey * 0.3, 0, 1 );
 		U.night.value = this.night;
 		U.lamp.value = clampN( num( 11 ) + grey * 0.6, 0, 1 );
 		U.lit.value = clampN( num( 12 ) + grey * 0.1, 0, 1 );
-		U.wet.value = w.wet; U.clouds.value = w.clouds;
+		U.wet.value = w.wet; U.clouds.value = w.clouds; U.rain.value = w.rain;
+		// sea air: at night the streets of the harbour city are never quite dry
+		// (low: only rain makes them wet, the mirror is paid for by every pixel of road)
+		U.damp.value = this.quality.detail > 0 ? Math.max( w.wet, 0.12 + smoothstepN( 0.15, 0.9, this.night ) * 0.4 ) : w.wet;
+		const dawn = Math.max( 0, 1 - Math.abs( h - 6.2 ) / 2.2 ), dusk = Math.max( 0, 1 - Math.abs( h - 18 ) / 1.8 );
+		// a low sun lights the house fronts, and they light the street
+		const s = U.sunColor.value, bounce = 0.05 * dusk;
+		U.ground.value.r += s.r * bounce; U.ground.value.g += s.g * bounce; U.ground.value.b += s.b * bounce;
+		U.envGain.value = lerp( 1.3, 1, this.night ) + dusk * 0.7;
+		U.haze.value = 0.0005 + dawn * 0.0017 + dusk * 0.0011 + this.night * 0.0007 + w.rain * 0.0026;
 		this._fog = w.fog;
 		this.game.render.baseExposure = this.exposure;
 
 	}
 
-	reset() { this.hour = TIME.startHour; this.day = 1; Object.assign( this.weather, { type: 'clear', target: 'clear', rain: 0, wet: 0, wind: 0.3, clouds: 0.38, fog: 1, dim: 1 } ); this._apply(); }
+	reset() { this.weaveLevel = U.weave.value = U.stretch.value = U.pulseGain.value = 0; this._pulse = - 1; this.hour = TIME.startHour; this.day = 1; Object.assign( this.weather, { type: 'clear', target: 'clear', rain: 0, wet: 0, wind: 0.3, clouds: 0.38, fog: 1, dim: 1 } ); this._apply(); }
 
 }
 
 const _right = new Vector3(), _up = new Vector3(), _tmp = new Color();
+/** The two rows of KEYS around the current hour and the way between them, set by _apply(). */
+let _from = KEYS[ 0 ], _to = KEYS[ 1 ], _mix = 0;
+const num = ( k ) => lerp( _from[ k ], _to[ k ], _mix );
+const col = ( out, k, m = 1 ) => out.setRGB( lerp( _from[ k ][ 0 ], _to[ k ][ 0 ], _mix ) * m, lerp( _from[ k ][ 1 ], _to[ k ][ 1 ], _mix ) * m, lerp( _from[ k ][ 2 ], _to[ k ][ 2 ], _mix ) * m );
+const overcast = ( c, grey ) => { const l = ( c.r + c.g + c.b ) / 3; c.lerp( _tmp.setRGB( l * 0.95, l, l * 1.08 ), grey * 0.8 ); };
+const towards = ( a, b, s ) => a + clampN( b - a, - s, s );
 
 function createSkyMaterial() {
 
 	const m = new MeshBasicNodeMaterial( { name: 'sky', side: BackSide, fog: false, depthWrite: false } );
-	m.colorNode = Fn( () => {
-
-		const dir = normalize( positionWorld.sub( cameraPosition ) ).toVar();
-		const col = skyGradient( dir ).toVar();
-		const up = smoothstep( 0, 0.12, dir.y ).toVar();
-
-		// stars, in cells on a cube-ish projection
-		const q = dir.mul( 90 ), c = floor( q ), f = fract( q ).sub( 0.5 );
-		const r = fract( sin( dot( c, vec3( 12.99, 78.23, 37.72 ) ) ).mul( 43758.5 ) );
-		const star = smoothstep( 0.24, 0, f.length() ).mul( step( 0.972, r ) ).mul( sin( U.time.mul( 1.5 ).add( r.mul( 900 ) ) ).mul( 0.25 ).add( 0.75 ) );
-		col.addAssign( vec3( 0.85, 0.9, 1 ).mul( star ).mul( U.night.mul( U.night ) ).mul( up ).mul( 1.3 ) );
-
-		// the weave behind the sky: faint threads that only show at night, crossing overhead
-		const w = dir.xz.div( max( dir.y, 0.05 ) );
-		const thread = ( x ) => exp( abs( fract( x ).sub( 0.5 ) ).mul( - 90 ) );
-		const weave = thread( w.x.mul( 0.8 ) ).add( thread( w.y.mul( 0.8 ) ) ).mul( smoothstep( 0.16, 0.6, dir.y ) );
-		const shimmer = valueNoise( w.mul( 0.7 ).add( U.time.mul( 0.03 ) ) );
-		col.addAssign( mix( vec3( 0.1, 0.55, 0.6 ), vec3( 0.7, 0.4, 0.15 ), shimmer ).mul( weave ).mul( smoothstep( 0.45, 0.9, shimmer ) ).mul( U.night ).mul( 0.22 ) );
-
-		// sun and moon
-		const s = max( dot( dir, U.sunDir ), 0 );
-		col.addAssign( U.sunColor.mul( smoothstep( 0.99965, 0.9999, s ).mul( 14 ).add( pow( s, 700 ).mul( 1.4 ) ).add( pow( s, 40 ).mul( 0.16 ) ) ).mul( smoothstep( - 0.01, 0.02, dir.y ) ) );
-		const mo = max( dot( dir, U.moonDir ), 0 );
-		const face = valueNoise( dir.xy.mul( 160 ) ).mul( 0.35 ).add( 0.65 );
-		col.addAssign( vec3( 0.95, 0.93, 0.85 ).mul( smoothstep( 0.99955, 0.9997, mo ).mul( face ).add( pow( mo, 900 ).mul( 0.18 ) ) ).mul( U.night ) );
-
-		// clouds on a plane above the city, lit from the sun side and from the city below at night
-		const p = dir.xz.div( dir.y.max( 0 ).add( 0.12 ) ).mul( 1.35 ).add( vec2( U.time.mul( 0.004 ), U.time.mul( 0.002 ) ) ).toVar();
-		const n = valueNoise( p ).mul( 0.5 ).add( valueNoise( p.mul( 2.1 ).add( 7 ) ).mul( 0.27 ) ).add( valueNoise( p.mul( 4.7 ).add( 3 ) ).mul( 0.15 ) ).add( valueNoise( p.mul( 10.3 ) ).mul( 0.08 ) ).toVar();
-		const cover = float( 0.82 ).sub( U.clouds.mul( 0.6 ) );
-		const dens = smoothstep( cover, cover.add( 0.28 ), n ).mul( smoothstep( 0.015, 0.2, dir.y ) );
-		const litSide = pow( s, 3 ).mul( 0.6 ).add( 0.25 );
-		const cloud = mix( U.horizon.mul( 0.75 ), U.sunColor.mul( 0.75 ).add( U.horizon.mul( 0.45 ) ), clamp( litSide.add( n.sub( 0.5 ).mul( - 0.8 ) ), 0, 1 ) ).add( U.glow.mul( litSide ).mul( 0.45 ) );
-		col.assign( mix( col, cloud, dens.mul( 0.8 ) ) );
-		return col;
-
-	} )();
+	m.colorNode = skyDome();
 	return m;
 
 }

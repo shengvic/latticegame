@@ -59,6 +59,24 @@ export const SCENES = {
 	raindrive: { run( g, d, o ) { d.setWeather( 'rain', 0.1 ); d.view( null ); d.teleport( o.x, o.z, o.h ); d.spawnVehicle( 'veh_hatch', o.x, o.z, o.h ); d.enterNearestVehicle( 6 ); d.step( 8 ); d.setInput( { throttle: 1 } ); d.step( 3 ); d.setInput( null ); } },
 	lightning: { run( g, d, o, cam ) { d.setWeather( 'rain', 0.1 ); cam( d, o, 9, 1.8, 0, 6 ); d.step( 4 ); g.systems.weather.strike( 1 ); d.step( 1 / 60 ); } },
 	hydrant: { run( g, d, o, cam ) { cam( d, o, 8, 1.8, 0, 1.6 ); g.events.emit( 'prop:broken', { prop: { kind: 'prop_hydrant' }, x: o.x, z: o.z, speed: 9 } ); g.events.emit( 'prop:broken', { prop: { kind: 'prop_vending' }, x: o.x + o.cx * 3, z: o.z - o.sx * 3, speed: 9 } ); d.step( 1.4 ); } },
+	// a seam at three moments: hair of light with stitches, tearing, wide open; 'seam-side' from the side, 'seam-cold' of the other kind
+	'seam-1': { run( g, d, o, cam ) { cam( d, o, 7, 1.7, 0, 1.3 ); g.events.emit( 'seam:open', { x: o.x, y: 0.02, z: o.z, heading: o.h + 3.1416, seconds: 1.25, kind: 'weaver' } ); d.step( 0.55 ); } },
+	'seam-2': { run( g, d, o, cam ) { cam( d, o, 7, 1.7, 0, 1.3 ); g.events.emit( 'seam:open', { x: o.x, y: 0.02, z: o.z, heading: o.h + 3.1416, seconds: 1.25, kind: 'weaver' } ); d.step( 0.95 ); } },
+	'seam-3': { run( g, d, o, cam ) { cam( d, o, 7, 1.7, 0, 1.3 ); g.events.emit( 'seam:open', { x: o.x, y: 0.02, z: o.z, heading: o.h + 3.1416, seconds: 1.25, kind: 'weaver' } ); d.step( 1.8 ); } },
+	'seam-4': { run( g, d, o, cam ) { cam( d, o, 7, 1.7, 0, 1.3 ); g.events.emit( 'seam:open', { x: o.x, y: 0.02, z: o.z, heading: o.h + 3.1416, seconds: 1.25, kind: 'weaver' } ); d.step( 2.72 ); } },
+	'seam-side': { run( g, d, o, cam ) { cam( d, o, 1, 1.7, 9, 1.3 ); d.spawnCharacter( 'char_weaver', o.x + o.sx * 0.9, o.z + o.cx * 0.9, o.h ); g.events.emit( 'seam:open', { x: o.x, y: 0.02, z: o.z, heading: o.h, seconds: 1.25, kind: 'weaver' } ); d.step( 1.7 ); } },
+	'seam-cold': { run( g, d, o, cam ) { cam( d, o, 14, 2.4, 0, 1.3 ); g.events.emit( 'seam:open', { x: o.x, y: 0.02, z: o.z, heading: o.h + 3.1416, seconds: 1.25, kind: 'shortcut' } ); d.step( 1.8 ); } },
+	// Overclock at the wheel in the rain: hanging drops, threads behind everything that moves
+	overclock: { run( g, d, o ) {
+
+		d.setWeather( 'rain', 0.1 ); d.view( null ); d.teleport( o.x, o.z, o.h ); d.spawnVehicle( 'veh_hatch', o.x, o.z, o.h ); d.enterNearestVehicle( 6 ); d.step( 6 );
+		for ( const [ f, s, h ] of [ [ 46, 3.6, 0 ], [ 30, - 3.8, 3.1416 ] ] ) { const v = g.entities.get( d.spawnVehicle( 'veh_taxi', o.x + o.sx * f + o.cx * s, o.z + o.cx * f - o.sx * s, o.h + h ) ); v.vx = Math.sin( v.heading ) * 14; v.vz = Math.cos( v.heading ) * 14; }
+		d.setInput( { throttle: 1 } ); d.step( 1.6 ); d.setInput( { throttle: 1, overclock: true } ); d.step( 1 / 60 ); d.setInput( { throttle: 1 } ); d.step( 0.8 ); d.setInput( null );
+
+	} },
+	speed: { run( g, d, o ) { d.view( null ); d.teleport( o.x, o.z, o.h ); d.spawnVehicle( 'veh_sport', o.x, o.z, o.h ); d.enterNearestVehicle( 6 ); d.setInput( { throttle: 1 } ); d.step( 6 ); d.setInput( null ); } },
+	trace5: { run( g, d, o, cam ) { cam( d, o, 14, 2.4, 0, 3 ); g.systems.trace.update = () => {}; g.systems.enforcers.fixedUpdate = () => {}; g.systems.trace.setLevel( 5 ); d.step( 7 ); } },
+	patrol: { run( g, d, o, cam ) { cam( d, o, 11, 2.2, 1.5, 1.6 ); const v = g.entities.get( d.spawnVehicle( 'veh_patrol', o.x + o.cx * 3, o.z - o.sx * 3, o.h + 2.7 ) ); v.sirenOn = true; v.lights = true; d.step( 0.7 ); } },
 	plain: { run( g, d, o, cam ) { cam( d, o, 14, 2.4, 0, 3 ); d.step( 0.1 ); } },
 	'post-glitch': { run( g, d, o, cam ) { cam( d, o, 14, 2.4, 0, 3 ); g.systems.postfx.set( 'glitch', 1 ); d.step( 0.1 ); } },
 	'post-trace5': { run( g, d, o, cam ) { cam( d, o, 14, 2.4, 0, 3 ); g.systems.postfx.set( 'glitch', 0.1 ); d.step( 0.1 ); } },

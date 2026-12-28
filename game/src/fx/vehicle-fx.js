@@ -1,4 +1,4 @@
-import { rng, rand, srand } from './fx-core.js';
+import { rng, rand, srand, OPT, OPT_ALPHA } from './fx-core.js';
 
 /** Everything that comes off a vehicle: tyre smoke, skid marks, spray, collision sparks, damage smoke, fire. */
 const RANGE = 110, MAX_BURNING = 6;
@@ -6,7 +6,7 @@ const BURN = 16, SMOULDER = 40;
 
 export function createVehicleFx( game, { P, opt, marks, light, camDist, ground } ) {
 
-	const records = new Map();
+	const records = new Map(), list = []; // the same records twice: by vehicle, and as a list that can be walked without an iterator
 	const out = { x: 0, z: 0 };
 	let burnLight = 0;
 
@@ -14,7 +14,8 @@ export function createVehicleFx( game, { P, opt, marks, light, camDist, ground }
 	function record( v ) {
 
 		let r = records.get( v );
-		if ( ! r ) records.set( v, r = { tracks: v.def.kind === 'scooter' ? [ track( 0, v.def.wheels.zr ) ] : [ track( v.def.wheels.x, v.def.wheels.zr ), track( - v.def.wheels.x, v.def.wheels.zr ), track( v.def.wheels.x, v.def.wheels.zf ), track( - v.def.wheels.x, v.def.wheels.zf ) ], smoke: 0, damage: 0, hit: - 9, dead: - 1 } );
+		if ( ! r ) list.push( r = { v, tracks: v.def.kind === 'scooter' ? [ track( 0, v.def.wheels.zr ) ] : [ track( v.def.wheels.x, v.def.wheels.zr ), track( - v.def.wheels.x, v.def.wheels.zr ), track( v.def.wheels.x, v.def.wheels.zf ), track( - v.def.wheels.x, v.def.wheels.zf ) ], smoke: 0, damage: 0, hit: - 9, scrape: - 9, dead: - 1, fire: 0 } );
+		records.set( v, r );
 		return r;
 
 	}
@@ -61,8 +62,9 @@ export function createVehicleFx( game, { P, opt, marks, light, camDist, ground }
 
 	function onCollide( { vehicle: v, other, x, z, impulse } ) {
 
-		if ( impulse < 1.5 ) return;
+		if ( camDist( x, 0.5, z ) > RANGE ) return;
 		const r = record( v );
+		if ( impulse < 1.5 ) { scrape( v, r, x, z ); return; }
 		if ( game.time - r.hit < 0.07 ) return;
 		r.hit = game.time;
 		const k = Math.min( 1, impulse / 14 ), y = ground( x, z ) + rand( 0.35, 0.75 );
@@ -75,11 +77,22 @@ export function createVehicleFx( game, { P, opt, marks, light, camDist, ground }
 			P( 'dust', x, y, z, opt( 2 + 4 * k, dx * 0.3, 0.3, dz * 0.3, 1, 1.4 ) );
 			P( 'debris', x, y, z, opt( 2 + 8 * k, dx * 0.6, 0.6, dz * 0.6, 0.6, 0.7 ) );
 			P( 'glass', x, y + 0.3, z, opt( 14 * k, dx * 0.6, 0.8, dz * 0.6, 0.8, 1 ) );
-			light( x, y + 0.3, z, [ 1, 0.7, 0.35 ], 40 * k, 0.1, 10, 0 );
+			light( x, y + 0.3, z, [ 1, 0.7, 0.35 ], 13 * k, 0.1, 5, 0, true );
 
 		}
 
 		if ( other === game.player.vehicle || v === game.player.vehicle ) game.systems.postfx.pulse?.( 'glitch', 0.3 * k * k );
+
+	}
+
+	/** Metal along a wall: a flat fan of sparks that is dragged behind the point of contact for as long as it rubs. */
+	function scrape( v, r, x, z ) {
+
+		if ( v.velocity < 5 || game.time - r.scrape < 0.03 ) return;
+		r.scrape = game.time;
+		const k = Math.min( 1, v.velocity / 22 ), y = ground( x, z ) + rand( 0.3, 0.65 ), nx = v.x - x, nz = v.z - z, l = Math.sqrt( nx * nx + nz * nz ) || 1;
+		P( 'spark', x, y, z, opt( 2 + 4 * k, v.vx * 0.55 + nx / l * 0.8, 0.5, v.vz * 0.55 + nz / l * 0.8, 0.35, 0.9 ) );
+		if ( rng.next() < 0.12 ) P( 'glow', x, y, z, opt( 1, 0, 0, 0, 1, 0.8, [ 1.4, 0.8, 0.35 ] ) );
 
 	}
 
@@ -100,13 +113,13 @@ export function createVehicleFx( game, { P, opt, marks, light, camDist, ground }
 			r.damage --;
 			v.localToWorld( srand() * v.def.size[ 1 ] * 0.25, v.destroyed ? srand() * v.def.size[ 0 ] * 0.3 : lz, out );
 			if ( v.destroyed || ratio < 0.25 ) P( 'soot', out.x, v.render.y + h * 0.65, out.z, opt( 1, v.vx * 0.5, 0.4, v.vz * 0.5, 0.6, 0.62 * size ) );
-			else { const o = opt( 1, v.vx * 0.55, 0.2, v.vz * 0.55, 0.7, 0.75 * size, ratio < 0.4 ? 0x5a5a5e : null ); o.alpha = ratio < 0.4 ? 1 : 0.7; P( 'smoke', out.x, v.render.y + h * 0.6, out.z, o ); }
+			else { const o = opt( 1, v.vx * 0.55, 0.2, v.vz * 0.55, 0.7, 0.75 * size, ratio < 0.4 ? 0x5a5a5e : null ); OPT[ OPT_ALPHA ] = ratio < 0.4 ? 1 : 0.7; P( 'smoke', out.x, v.render.y + h * 0.6, out.z, o ); }
 
 		}
 
 		if ( flames > 0 ) {
 
-			r.fire = ( r.fire ?? 0 ) + ( v.destroyed ? 17 : 11 ) * ( 0.4 + 0.6 * flames ) * lod * dt;
+			r.fire += ( v.destroyed ? 17 : 11 ) * ( 0.4 + 0.6 * flames ) * lod * dt;
 			while ( r.fire >= 1 ) {
 
 				r.fire --;
@@ -127,7 +140,7 @@ export function createVehicleFx( game, { P, opt, marks, light, camDist, ground }
 	game.events.on( 'vehicle:collide', onCollide );
 	game.events.on( 'vehicle:damage', ( { vehicle } ) => record( vehicle ) );
 	game.events.on( 'vehicle:destroyed', ( { vehicle: v } ) => { record( v ); P( 'spark', v.x, v.def.size[ 2 ] * 0.7, v.z, opt( 24, v.vx * 0.5, 1.5, v.vz * 0.5, 1, 1.2 ) ); P( 'fire', v.x, v.def.size[ 2 ] * 0.7, v.z, opt( 5, v.vx * 0.5, 0.6, v.vz * 0.5, 1, 1.2 ) ); } );
-	game.events.on( 'entity:remove', ( { entity } ) => { if ( entity.type === 'vehicle' ) records.delete( entity ); } );
+	game.events.on( 'entity:remove', ( { entity } ) => { const r = records.get( entity ); if ( r ) { records.delete( entity ); list.splice( list.indexOf( r ), 1 ); } } );
 
 	return {
 
@@ -136,8 +149,9 @@ export function createVehicleFx( game, { P, opt, marks, light, camDist, ground }
 			burnLight -= dt;
 			const wet = game.world.env.weather.wet;
 			let burning = 0;
-			for ( const [ v, r ] of records ) {
+			for ( let i = 0; i < list.length; i ++ ) {
 
+				const r = list[ i ], v = r.v;
 				if ( v.removed ) continue;
 				if ( ! v.destroyed && v.health >= v.def.health * 0.55 ) continue;
 				const d = camDist( v.x, 1, v.z );
@@ -148,22 +162,24 @@ export function createVehicleFx( game, { P, opt, marks, light, camDist, ground }
 			}
 
 			// spray behind fast vehicles on soaked streets
-			if ( wet > 0.35 ) for ( const v of game.entities.vehicles ) {
+			if ( wet > 0.35 ) for ( let i = 0, all = game.entities.vehicles, c = game.render.camera.position; i < all.length; i ++ ) {
 
-				if ( v.removed || v.velocity < 7 || rng.next() > dt * ( 5 + v.velocity * 0.45 ) * wet || camDist( v.x, 0.5, v.z ) > 60 ) continue;
-				v.localToWorld( ( rng.next() < 0.5 ? - 1 : 1 ) * v.def.wheels.x, v.def.wheels.zr - 0.3, out );
-				const o = opt( 1, v.vx * 0.45, 0.5, v.vz * 0.45, 0.6, 0.9, 0xc4ccd4 ); o.alpha = 0.55; o.life = 0.6;
-				P( 'tyre', out.x, 0.15, out.z, o );
-				P( 'splash', out.x, 0.08, out.z, opt( 2, v.vx * 0.5, 0.2, v.vz * 0.5, 0.7, 0.9 ) );
+				const v = all[ i ], own = v === game.player.vehicle, dx = v.x - c.x, dz = v.z - c.z;
+				if ( v.removed || v.vx * v.vx + v.vz * v.vz < 25 || dx * dx + dz * dz > 3600 || rng.next() > dt * ( 4 + v.velocity * ( own ? 2.2 : 0.9 ) ) * wet ) continue;
+				const k = Math.min( 1, v.velocity / 24 );
+				v.localToWorld( ( rng.next() < 0.5 ? - 1 : 1 ) * ( v.def.wheels.x ?? 0 ), v.def.wheels.zr - 0.35, out );
+				const g = ground( out.x, out.z ), o = opt( 1, v.vx * 0.42, 0.4 + 0.9 * k, v.vz * 0.42, 0.8, 0.75 + 0.7 * k ); OPT[ OPT_ALPHA ] = 0.5 + 0.5 * k;
+				P( 'spray', out.x, g + 0.16, out.z, o );
+				P( 'splash', out.x, g + 0.08, out.z, opt( 2 + 2 * k, v.vx * 0.5, 0.2 + k, v.vz * 0.5, 0.8, 0.9 ) );
 
 			}
 
 		},
 
 		/** Wrecks inside a blast keep burning from the start. */
-		blast( e ) { for ( const [ v, r ] of records ) if ( v.destroyed && Math.hypot( v.x - e.x, v.z - e.z ) < 2.5 ) r.dead = 0; },
+		blast( e ) { for ( const r of list ) if ( r.v.destroyed && Math.hypot( r.v.x - e.x, r.v.z - e.z ) < 2.5 ) r.dead = 0; },
 
-		reset() { records.clear(); burnLight = 0; }
+		reset() { records.clear(); list.length = 0; burnLight = 0; }
 
 	};
 

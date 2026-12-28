@@ -86,6 +86,58 @@ export async function run( page, h ) {
 	h.log( `parked near the start: ${ parked.before.length }, while away ${ parked.away }, back ${ parked.after.length }` );
 	h.assert( parked.before.length > 2 && parked.before.every( ( s ) => parked.after.includes( s ) ), 'the same parked cars are back' );
 
+	// ---- scooters get through the alleys, also past somebody who stands in the way ----------------------------------------
+	const alley = await page.evaluate( () => {
+
+		const g = window.__game, T = g.systems.traffic, a = g.world.city.nearestWalkNode( - 300, - 300, 120 ), inside = new Map(), out = { samples: 0, held: 0, through: 0, longest: 0 };
+		g.debug.startNewGame( { x: a.x, z: a.z, heading: 0, hour: 17 } ); g.player.character.invulnerable = true; g.debug.step( 3 );
+		for ( let k = 0; k < 600; k ++ ) {
+
+			window.__run( 0.2 );
+			for ( const d of T.drivers ) {
+
+				if ( d.lane.cls === 'alley' ) { out.samples ++; if ( d.still > 8 ) out.held ++; out.longest = Math.max( out.longest, d.still ); inside.set( d, true ); } else if ( inside.delete( d ) ) out.through ++;
+
+			}
+
+		}
+
+		return out;
+
+	} );
+	h.log( 'alleys', JSON.stringify( alley ) );
+	h.assert( alley.through >= 5 && alley.held < alley.samples * 0.1, 'scooters get through the alleys' );
+
+	// ---- the road ahead of a fast driver is not empty --------------------------------------------------------------------
+	const ahead = await page.evaluate( () => {
+
+		const g = window.__game, { city } = g.world, T = g.systems.traffic, out = { looks: 0, empty: 0, seen: 0 }, pt = {};
+		g.debug.startNewGame( { x: 76, z: 330, hour: 17 } ); g.debug.step( 3 );
+		let { lane, s } = city.nearestLane( 76, 330 );
+		city.sampleLane( lane, s, pt );
+		const v = g.entities.get( g.debug.spawnVehicle( 'veh_sport', pt.x, pt.z, pt.heading ?? 0 ) );
+		g.debug.teleport( pt.x + 2, pt.z ); g.player.tryEnter( v ); g.debug.step( 2 );
+		// carried along the lanes at 28 m/s: this is about the streets, not about the driving
+		for ( let k = 0; k < 60 * 45; k ++ ) {
+
+			s += 28 / 60;
+			while ( s > lane.length ) { s -= lane.length; lane = city.lane( lane.next.find( ( i ) => city.lane( i ).turn === 'straight' ) ?? lane.next[ 0 ] ); }
+			city.sampleLane( lane, s, pt );
+			v.x = pt.x; v.z = pt.z; v.heading = pt.heading; v.vx = Math.sin( v.heading ) * 28; v.vz = Math.cos( v.heading ) * 28; v.health = v.def.health; v.sin = Math.sin( v.heading ); v.cos = Math.cos( v.heading );
+			g.fixedStep(); if ( k % 12 === 0 ) g.variableUpdate( 0.2 );
+			if ( k < 480 || k % 15 ) continue;
+			let n = 0;
+			for ( const d of T.drivers ) { const dx = d.vehicle.x - v.x, dz = d.vehicle.z - v.z, along = dx * v.sin + dz * v.cos; if ( along > 10 && along < 130 && Math.abs( dx * v.cos - dz * v.sin ) < 9 ) n ++; }
+			out.looks ++; out.seen += n; if ( n === 0 ) out.empty ++;
+
+		}
+
+		return out;
+
+	} );
+	h.log( `road ahead at 28 m/s: ${ ( ahead.seen / ahead.looks ).toFixed( 1 ) } vehicles within 130 m, empty ${ ( 100 * ahead.empty / ahead.looks ).toFixed( 0 ) } % of the time` );
+	h.assert( ahead.empty < ahead.looks * 0.4, 'the road ahead of a fast driver is not empty' );
+
 	// ---- reactions -------------------------------------------------------------------------------------------------
 	const react = await page.evaluate( () => {
 

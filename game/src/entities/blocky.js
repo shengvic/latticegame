@@ -25,7 +25,7 @@ const LOOKS = {
 	char_guard: { top: [ 0x3f5a50 ], pants: [ 0x26332f ], shoes: 0x14130f, cap: 0x2a3f38, stripe: 0xd9a13a, belt: 0x14130f },
 	char_weaver: { top: [ 0xe9e1cf ], pants: [ 0xd8cfba ], shoes: 0xb9ae95, coat: 0xeee6d4, mask: 0xf7f1e4, gold: 0xffb845, scale: 1.17 }
 };
-const VARIANTS = 4;
+export const VARIANTS = 4;
 const _templates = new Map();
 
 function buildGeometry( kind, variant ) {

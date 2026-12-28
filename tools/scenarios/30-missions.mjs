@@ -24,7 +24,7 @@ export async function run( page, h ) {
 			for ( const e of [ ...g.entities.vehicles, ...g.entities.characters ] ) if ( ! e.removed && e.owner === 'mission' && ! contact( e ) ) out.push( `${ e.kind ?? e.def.id }#${ e.id }` );
 			for ( const k of log.markers ) if ( k === 'mission:target' ) out.push( 'marker ' + k );
 			for ( const p of g.systems.pickups.list ) if ( p.kind === 'data' || p.kind === 'case' ) out.push( 'pickup ' + p.kind );
-			for ( const p of g.systems.interactions.points.values() ) if ( p.hold ) out.push( 'hold point' );
+			for ( const p of g.systems.interactions.points.values() ) if ( p.hold && ! p.anywhere ) out.push( 'hold point' ); // (the offer to try again has no place and always exists)
 			if ( g.systems.missions.active ) out.push( 'active' );
 			if ( g.systems.trace.minimum ) out.push( 'trace minimum ' + g.systems.trace.minimum );
 			if ( g.timeScale !== 1 ) out.push( 'timeScale' );
@@ -244,7 +244,7 @@ export async function run( page, h ) {
 	const burnt = await ev( () => window.__game.systems.missions.active?.objective );
 	h.assert( /1\/4/.test( burnt ), `planted charge destroyed one van: ${ burnt }` );
 	await h.debug( 'missionSkip' ); await h.step( 0.1 );
-	h.assert( await ev( () => window.__game.systems.trace.level ) <= 1, 'the getaway after the last van starts at level 1' );
+	h.assert( await ev( () => { const T = window.__game.systems.trace; T.report( { kind: 'killGuard' } ); T.report( { kind: 'explosion' } ); return T.level; } ) <= 1, 'the getaway after the last van starts at level 1, whatever still blows up' );
 	s = await state();
 	if ( s ) { h.assert( await ev( () => ! window.__game.systems.trace.minimum ), 'minimum lifted after the last van' ); await h.debug( 'missionSkip' ); }
 	await passed( 'm4_static', money, 6000 );

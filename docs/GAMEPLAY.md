@@ -94,7 +94,7 @@ ids in slot order), `combat.give(id, ammo)`, `combat.addAmmo(id, n)`, `combat.eq
 `combat.fire(shooter, weaponId, origin, dir)`, `combat.explode(x, y, z, radius, damage, source)`,
 `combat.serialize()` / `combat.restore(data)` (owned weapons + ammo, for the save game).
 `weapon:fire` payload: `{ shooter, weapon, from:{x,y,z}, to:{x,y,z}, hit: null | { kind: 'character'|'vehicle'|'world', entity?, x, y, z, nx, ny, nz } }`
-— one event per pellet for the shotgun, with `pellet: i` (FX may draw all, Audio plays on pellet 0).
+— one event per pellet for the shotgun, with `pellet: i` (FX may draw all, Audio plays on pellet 0); `head: true` when it hit a head.
 
 ## 3. TRACE / ĐỘ LỆCH (Combat: trace + enforcers)
 
@@ -115,9 +115,18 @@ Response by level (also capped by `game.quality`): 1 — two guards on foot who 
 2 — four guards with pistols and one patrol SUV; 3 — six guards (pistol / SMG), two SUVs,
 roadblocks on the road ahead; 4 — plus two Weavers and a third SUV, shotguns appear;
 5 — four Weavers, four SUVs. Weavers (`char_weaver`, 260 health) close distance in short glitch
-blinks and fire a gold thread beam; killing one drops armor or cash.
+blinks and fire a gold thread beam; killing one drops armor or cash and keeps the next one away for 9 s.
+Weavers come through **seams**: 1.25 s after `seam:open { x, y, z, heading, seconds, kind }` the Weaver steps out of it, 13-28 m in
+front of the player, on free ground they can see; nobody steps out when the player stands in it or the pursuit is over.
+Where there is no room for a seam for about 6 s, a Weaver walks in from out of sight as guards do.
+The thread is announced: the Weaver stands still for 0.75 s while a thin line shows the aim, which stops following 0.24 s
+before the shot (30 damage). A dash or a step aside avoids it; 45 damage while it gathers breaks it.
+Guards: the first burst after 4 s of quiet goes wide as a warning; a hit costs a guard his burst (0.55 s, at most every 1.1 s).
 Enforcers spawn out of sight (behind corners, 60–110 m away, on lanes for vehicles) and are
 removed when the level drops and they are out of sight.
+
+Hitting people or patrol cars with a vehicle never raises the level above 4. `trace.reason` is the kind of the last crime that
+counted (or `mission`, `alarm`); the HUD names it under the bars. `trace:change` has `escaped: true` when a cooldown ran out.
 
 Losing them: when no enforcer has seen the player for 6 s the level starts blinking
 (`trace:cooldown { active: true, remaining, total }`, total = 18 s + 8 s x level); being seen
@@ -129,10 +138,10 @@ Both clear the trace. `game.player` owns the respawn itself (see ARCHITECTURE.md
 
 Enforcers' bullets do nothing to their own patrol cars and to unoccupied vehicles a mission owns, and 30 % of the
 usual damage to other vehicles the player is not in: parked cars are cover. A killed pursuer is replaced after 7 s minus
-the level, 12 s minus the level while a mission holds the trace. A burning vehicle can be left at any speed.
+the level, 15 s minus the level while a mission holds the trace. A burning vehicle can be left at any speed.
 
 Contract (Combat implements): `trace.level`, `trace.heat`, `trace.cooldown` (`{ active, remaining, total }`),
-`trace.report(crime)`, `trace.setLevel(n)`, `trace.clear()`, `trace.setMinimum(n)` (missions: the
+`trace.report(crime)`, `trace.setLevel(n)`, `trace.clear()`, `trace.settle(n, seconds)` (missions: down to n, and for that long no crime leads higher), `trace.setMinimum(n)` (missions: the
 level cannot fall below n and cannot be scrubbed until `setMinimum(0)`, and crimes do not raise it above n), `trace.seen` (boolean:
 an enforcer sees the player right now), `enforcers.count`, `enforcers.list` (array of live pursuer
 entities, for minimap blips), `enforcers.clear()`,
@@ -147,8 +156,11 @@ Debug: `game.debug.setTrace(level)`, `game.debug.giveAll()`.
 - **Overclock** (C, on foot and driving): toggles `game.timeScale` = 0.35 while the player keeps
   roughly normal speed; drains `energy` 1 -> 0 in 5 real seconds, regenerates in 16 s after a
   1.5 s pause, needs 0.25 to start. Ends on death, pause-safe.
+- **Style** feeds Overclock on top of that: near miss 9 %, drift 13 %, jump 13 % (`air`: nothing sends it, the world is flat; `player:style`, scaled by `amount`), thread
+  dodged with a dash 20 %, takedown 10 %, headshot kill 15 %, Weaver 30 %, escape 30 % (by level). Deeds within 4.5 s of each
+  other form a chain: 25 % more per link, up to five. A takedown also takes 1.5 s off the dash, a dodged thread gives it back.
 
-`abilities.state` keeps the stub shape (HUD reads it).
+`abilities.state` keeps the stub shape (HUD reads it) plus `style { n, kind, chain, gain, left }` (`n` counts deeds).
 
 ## 5. Economy and services (Missions)
 
@@ -175,7 +187,11 @@ unlocks the next. `missions.list()` returns
 (minimap / big map draw the available ones). `missions.active` keeps the stub shape:
 `{ id, title, objective, target: {x,z}|null, timeLeft: seconds|null }`. `missions.next` has the same fields and
 leads to the next story contact while nothing runs (HUD line and route); null during missions and jobs and after the story.
-A failed mission can be restarted at its contact; dying or being busted fails it.
+A failed mission can be restarted at its contact; dying or being busted fails it. For 90 s after a failed story mission the
+player can also hold E anywhere to try again at once, with full health, at least 50 armor (100 from the second try at the same checkpoint) and some ammunition. `m.checkpoint( state, at )`
+in a mission script stores how far it got; the next try starts there and finds `state` in `m.resume` (m4 keeps the
+vans that burnt, m6 the terminals that are open). Cancelling a mission or starting another one forgets it.
+While a mission holds the trace and every gun is empty, the Tangled Thread sends a minimum of rounds (after 2.5 s, then at most every 20 s).
 Contacts are characters spawned with owner `mission`; dialogue goes through `subtitle`.
 
 1. `m1_last_order` **Đơn hàng cuối ngày** — giver *Dì Sáu* (phở stall, Old Quarter). Tutorial:
@@ -185,12 +201,14 @@ Contacts are characters spawned with owner `mission`; dialogue goes through `sub
    (below 35 % health) without destroying it, then pick up the case. ₫2.500.
 3. `m3_seams` **Đường may** — collect five data shards inside a guarded harbour yard
    (`enforcers.spawnGuards(..., { hostile: true })`), then lose the trace. ₫4.000 and the SMG.
-4. `m4_static` **Nhiễu sóng** — destroy four Loom relay vans parked around Downtown in 5:00;
+4. `m4_static` **Nhiễu sóng** — destroy four Loom relay vans parked around Downtown in 5:00 (the getaway starts at TRACE 1 and stays there for 4 s);
    the trace is held at 2 until the last one burns, falls to 1, and has to be lost. ₫6.000 and the shotgun.
 5. `m5_weavers` **Thợ Dệt** — pick up the informant *Bà Tư* at the lake and drive her to the
    safehouse while the trace is held at 4 (the car she gets into takes three times the damage). ₫8.000.
-6. `m6_core` **Tháp Thoi** — reach the Core Tower plaza through roadblocks, hold E for 4 s at
-   three terminals under fire, then the Loom lets go: a city-wide glitch wave
+6. `m6_core` **Tháp Thoi** — reach the Core Tower plaza through roadblocks (checkpoint 105 m from the tower), hold E for 4 s at
+   three terminals under fire (progress stays when E is let go; TRACE is held at 2, the guards of the road blocks and terminals
+   come on top; every open terminal unravels the pursuers on foot and brings a 9 s lull, beating the crew of a terminal one of 16 s;
+   a new try starts a short run from the next terminal with supplies and 14 s of quiet), then the Loom lets go: a city-wide glitch wave
    (`effects.glitchBurst`, `postfx.set('glitch', 1)`), credits as subtitles, free roam continues.
    ₫12.000; Overclock energy lasts twice as long afterwards (`game.profile.stats.finale = true`).
 
@@ -218,6 +236,11 @@ Debug: `game.debug.mission(id)`, `game.debug.missionSkip()` (complete the curren
   (sparks), `prop:broken`, vehicle damage smoke / fire by `vehicle.health`, rain and splashes.
 - `postfx.set(name, value)` with `glitch | overclock | hurt | flash`; must be a no-op when the
   preset has `postfx: false`.
+- `seam:open` `{ x, y, z, heading, seconds, kind }` draws a seam (`fx/seams.js`): stitched hair of light, wide open after `seconds`,
+  held 1.15 s, shut 0.6 s later. `kind: 'weaver'` glows gold, any other kind teal. Pool of 5, the oldest gives way.
+- `player:style` draws a short flourish on the player's vehicle; `effects.trails.trace(entity, seconds, tone = -1)` does the same by hand.
+- `postfx.dwell(seconds, amount)` softens everything but the player for a moment (mission end does it by itself).
+- `postfx.toggle(name, on)` with `shafts | sharpen | ao | msaa` and `effects.air.on` switch the dear parts off while the game runs.
 
 ## 8. Audio (Audio implements)
 
@@ -233,10 +256,12 @@ Audio maps gameplay events to sounds itself — other modules must **not** also 
 `vehicle:collide` (light / heavy by impulse), `prop:broken` (`sfx_glass` / crash), `vehicle:enter|exit`
 (`sfx_door`), `vehicle:horn`, `vehicle:skid`, `pickup:collect` (`sfx_pickup`, shards `sfx_glitch`),
 `cash:change` (`sfx_cash`), `trace:change` (`sfx_trace_up` / `sfx_trace_clear`), `mission:start|end`,
+`seam:open`, `player:style` (near miss), hits, headshots, kills, bullets that pass closely, a heartbeat below 30 % health,
 `ability:start|end` (`sfx_dash`, `sfx_overclock_in|out`), sirens of pursuing patrol cars, engine
 loops, rain and city ambience. Anyone may request the rest with
 `game.events.emit('sfx', { id, x, y, z, volume, rate })`: `sfx_empty`, `sfx_ui_click`,
 `sfx_ui_open`, `sfx_glitch`, or `game.systems.audio.play(id, opts)`.
+Sounds without a file are rendered once at start by `audio/synth.js` (`syn_*`). Own gunfire, explosions, seams and level-ups duck the music.
 Settings: `musicVolume`, `sfxVolume` (`settings:change`).
 
 ## 9. UI (UI implements)
@@ -250,6 +275,8 @@ gold `#ffd24a`, danger `#ff5a4d`. System font stack, tabular numbers, no externa
   (bottom-right); objective + timer (top-centre); prompts and subtitles (bottom-centre); toasts;
   crosshair + hit marker while aiming; overlays for wasted (*MẤT TÍN HIỆU*), busted (*BỊ BẮT GIỮ*),
   mission passed / failed with reward; toasts that arrive under such a moment are shown after it.
+- Pursuit: a line under the bars says why the level is what it is, next to it whether they see the player, search or give up;
+  a strip under the objective announces every step up and the escape. Style is called out above the ability gems.
 - First-time hints (`ui/hud-hints.js`), once per browser: walking first, vehicles only next to one, Q / C while
   the player is free on foot, TRACE when it first rises.
 - Minimap (north = −Z): roads, water, parks from `game.world.city`; blips for the player, mission

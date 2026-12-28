@@ -16,7 +16,8 @@ const DISTRICT = { downtown: 1, oldquarter: 1, residential: 0.85, lakeside: 0.75
  */
 export function createPedestrians( game ) {
 
-	const state = { density: 1, ambient: 1, bulk: 0, timer: 0, px: 0, pz: 0, dirX: 0, dirZ: 0, spawned: 0, despawned: 0, lastShot: - 9, crashT: - 9 };
+	const state = { density: NaN, ambient: NaN, bulk: 0, timer: NaN, px: NaN, pz: NaN, dirX: NaN, dirZ: NaN, spawned: 0, despawned: 0, lastShot: NaN, crashT: NaN };
+	state.density = state.ambient = 1; state.timer = state.px = state.pz = state.dirX = state.dirZ = 0; state.lastShot = state.crashT = - 9;
 	/** @type {PedBrain[]} */
 	const people = [];
 	const quiet = new QuietZones();
@@ -136,8 +137,8 @@ export function createPedestrians( game ) {
 
 			for ( const b of people ) b.drop();
 			people.length = 0;
-			quiet.reset();
-			state.density = 1; state.bulk = 3; state.timer = 0; state.lastShot = state.crashT = - 9; state.dirX = state.dirZ = 0;
+			quiet.reset(); sight?.reset(); self.step = cursor = 0;
+			state.density = 1; state.bulk = 3; state.timer = 0; state.lastShot = state.crashT = - 9; state.dirX = state.dirZ = state.px = state.pz = 0;
 
 		},
 
@@ -184,7 +185,7 @@ export function createPedestrians( game ) {
 		const { rng, physics, world } = game, R = radius();
 		const a = rng.next() * Math.PI * 2, r = ( bulk ? 6 : 18 ) + rng.next() * ( R - 14 );
 		pick = null; pickN = 0;
-		world.city.walkGrid.query( state.px + state.dirX * 2 + Math.sin( a ) * r, state.pz + state.dirZ * 2 + Math.cos( a ) * r, 24, choose );
+		world.city.walkGrid.each( state.px + state.dirX * 2 + Math.sin( a ) * r, state.pz + state.dirZ * 2 + Math.cos( a ) * r, 24, choose );
 		if ( ! pick ) return false;
 		const node = pick, places = spots.get( node.id );
 		let spot = null, link = null, other = null, x, z;

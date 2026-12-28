@@ -14,22 +14,25 @@ const MIME = {
 	'.mp3': 'audio/mpeg', '.ogg': 'audio/ogg', '.wav': 'audio/wav', '.woff2': 'font/woff2', '.txt': 'text/plain; charset=utf-8'
 };
 
-/** Starts the server; port 0 picks a free one. Resolves to { server, port, url }. */
-export function serve( port = 8080 ) {
+/**
+ * Starts the server; port 0 picks a free one; `root` serves another game folder; `extra` headers go on every answer
+ * (the performance tool asks for cross-origin isolation to get a fine clock). Resolves to { server, port, url }.
+ */
+export function serve( port = 8080, root = ROOT, extra = {} ) {
 
 	const server = createServer( ( req, res ) => {
 
 		let path;
 		try { path = decodeURIComponent( new URL( req.url, 'http://x' ).pathname ); } catch { res.writeHead( 400 ).end(); return; }
 		if ( path.endsWith( '/' ) ) path += 'index.html';
-		const file = normalize( join( ROOT, path ) );
-		if ( ! file.startsWith( ROOT + sep ) ) { res.writeHead( 403 ).end(); return; }
+		const file = normalize( join( root, path ) );
+		if ( ! file.startsWith( root + sep ) ) { res.writeHead( 403 ).end(); return; }
 
 		let st;
 		try { st = statSync( file ); } catch { /* 404 below */ }
 		if ( ! st || ! st.isFile() ) { res.writeHead( 404, { 'Content-Type': 'text/plain' } ).end( 'not found' ); return; }
 
-		const headers = { 'Content-Type': MIME[ extname( file ).toLowerCase() ] ?? 'application/octet-stream', 'Cache-Control': 'no-store', 'Accept-Ranges': 'bytes' };
+		const headers = { 'Content-Type': MIME[ extname( file ).toLowerCase() ] ?? 'application/octet-stream', 'Cache-Control': 'no-store', 'Accept-Ranges': 'bytes', ...extra };
 		const range = /^bytes=(\d*)-(\d*)$/.exec( req.headers.range ?? '' );
 		if ( range && ( range[ 1 ] || range[ 2 ] ) ) {
 

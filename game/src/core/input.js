@@ -27,6 +27,10 @@ const PAD_BUTTONS = {
 	8: [ 'map' ], 9: [ 'pause' ], 10: [ 'sprint' ], 11: [ 'horn' ], 12: [ 'lights' ], 13: [ 'camera' ], 14: [ 'weaponPrev' ], 15: [ 'weaponNext' ]
 };
 
+/** The same as a flat list. */
+const PAD_ACTIONS = Object.entries( PAD_BUTTONS ).flatMap( ( [ button, actions ] ) => actions.map( ( action ) => ( { button: Number( button ), action } ) ) );
+
+const AXES = [ 'moveX', 'moveY', 'throttle', 'brake', 'steer' ];
 export const ACTIONS = Object.keys( ACTION_MAP );
 
 /** Controls the host page draws into our menus (share, comments, who is here). Keys typed there are not for the game. */
@@ -42,7 +46,10 @@ export class Input {
 		this.canvas = null;
 		this.enabled = true;
 		/** Movement / driving axes in -1..1. moveX: +right, moveY: +forward. */
-		this.axis = { moveX: 0, moveY: 0, throttle: 0, brake: 0, steer: 0 };
+		this.axis = { moveX: NaN, moveY: NaN, throttle: NaN, brake: NaN, steer: NaN };
+		for ( const k of AXES ) this.axis[ k ] = 0;
+		/** The steering comes from a stick (until a key steers again): its positions are followed as they are, a key is all or nothing and gets eased. */
+		this.stick = false;
 		/** Accumulated look deltas in radians-ish mouse units; the camera calls takeLook(). */
 		this.lookX = 0;
 		this.lookY = 0;
@@ -61,7 +68,7 @@ export class Input {
 		this._codes = new Set();
 		this._held = {}; this._pressed = {}; this._released = {}; this._injected = {}; this._pad = {};
 		for ( const a of ACTIONS ) { this._held[ a ] = 0; this._pressed[ a ] = false; this._released[ a ] = false; this._injected[ a ] = false; this._pad[ a ] = false; }
-		this._injectedAxis = null;
+		this._injectedAxis = new Float64Array( AXES.length ); this._injecting = false;
 		this._unbind = [];
 
 	}
@@ -158,8 +165,9 @@ export class Input {
 	inject( state ) {
 
 		for ( const a of ACTIONS ) this._setSource( this._injected, a, !! state?.[ a ] );
-		this._injectedAxis = null;
-		for ( const k of Object.keys( this.axis ) ) if ( typeof state?.[ k ] === 'number' ) ( this._injectedAxis ??= {} )[ k ] = state[ k ];
+		this._injecting = false;
+		if ( ! state ) this.stick = false;
+		for ( let i = 0; i < AXES.length; i ++ ) { const v = state?.[ AXES[ i ] ], set = typeof v === 'number'; this._injectedAxis[ i ] = set ? v : NaN; if ( set ) this._injecting = true; }
 
 	}
 
@@ -169,19 +177,22 @@ export class Input {
 		this._pollGamepad();
 		const a = this.axis;
 		const pad = this._padAxes;
-		const h = ( n ) => ( this.held( n ) ? 1 : 0 );
 		const on = this.enabled ? 1 : 0;
-		a.moveX = clamp1( h( 'right' ) - h( 'left' ) + pad.x * on );
-		a.moveY = clamp1( h( 'forward' ) - h( 'back' ) + pad.y * on );
+		a.moveX = clamp1( this._key( 'right' ) - this._key( 'left' ) + pad.x * on );
+		a.moveY = clamp1( this._key( 'forward' ) - this._key( 'back' ) + pad.y * on );
 		a.steer = a.moveX;
-		a.throttle = clamp1( h( 'forward' ) + pad.rt * on );
-		a.brake = clamp1( h( 'back' ) + pad.lt * on );
-		if ( this._injectedAxis ) Object.assign( a, this._injectedAxis );
+		a.throttle = clamp1( this._key( 'forward' ) + pad.rt * on );
+		a.brake = clamp1( this._key( 'back' ) + pad.lt * on );
+		if ( this._injecting ) for ( let i = 0; i < AXES.length; i ++ ) { const v = this._injectedAxis[ i ]; if ( v === v ) a[ AXES[ i ] ] = v; }
+		const s = Math.abs( a.steer );
+		if ( this.held( 'left' ) || this.held( 'right' ) ) this.stick = false; else if ( pad.x !== 0 || ( s > 0 && s < 1 ) ) this.stick = true;
 
 	}
 
+	_key( action ) { return this.held( action ) ? 1 : 0; }
+
 	/** Called by the game after each fixed step. */
-	endFixedStep() { for ( const a of ACTIONS ) { this._pressed[ a ] = false; this._released[ a ] = false; } }
+	endFixedStep() { for ( let i = 0; i < ACTIONS.length; i ++ ) { this._pressed[ ACTIONS[ i ] ] = false; this._released[ ACTIONS[ i ] ] = false; } }
 
 	releaseAll() {
 
@@ -233,12 +244,11 @@ export class Input {
 		let pad = null;
 		for ( const p of pads ) if ( p?.connected && p.mapping === 'standard' ) { pad = p; break; }
 		if ( ! pad ) return;
-		const dz = ( v ) => Math.abs( v ) < 0.16 ? 0 : ( v - Math.sign( v ) * 0.16 ) / 0.84;
 		out.x = dz( pad.axes[ 0 ] ); out.y = - dz( pad.axes[ 1 ] );
 		const lx = dz( pad.axes[ 2 ] ), ly = dz( pad.axes[ 3 ] );
 		this.lookX += lx * 18; this.lookY += ly * 12;
 		out.lt = pad.buttons[ 6 ]?.value ?? 0; out.rt = pad.buttons[ 7 ]?.value ?? 0;
-		for ( const [ i, actions ] of Object.entries( PAD_BUTTONS ) ) for ( const a of actions ) this._setSource( this._pad, a, !! pad.buttons[ i ]?.pressed );
+		for ( let i = 0; i < PAD_ACTIONS.length; i ++ ) this._setSource( this._pad, PAD_ACTIONS[ i ].action, !! pad.buttons[ PAD_ACTIONS[ i ].button ]?.pressed );
 		const onFoot = ! this.game.player?.vehicle;
 		this._setSource( this._pad, 'aim', onFoot && out.lt > 0.4 );
 		this._setSource( this._pad, 'attack', onFoot && out.rt > 0.4 );
@@ -247,4 +257,6 @@ export class Input {
 
 }
 
+/** Dead zone of a stick; what is left is spread over the whole range. */
+const dz = ( v ) => Math.abs( v ) < 0.16 ? 0 : ( v - Math.sign( v ) * 0.16 ) / 0.84;
 const clamp1 = ( v ) => v < - 1 ? - 1 : v > 1 ? 1 : v;

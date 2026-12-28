@@ -36,10 +36,10 @@ Code, comments and identifiers: English.
   M big map, Esc/P pause, H horn (vehicle), Space handbrake (vehicle), V camera mode, B look back,
   T radio next station (vehicle), L headlights.
 - **Vehicles**: scooter, hatchback, taxi (sedan), sports coupe, van, guard patrol SUV. Arcade
-  handling, drifting with handbrake, damage -> smoke -> fire -> explosion, horn, headlights,
+  handling, drifting with handbrake and held on the throttle, damage -> smoke -> fire -> explosion, horn, headlights,
   radio. Scooters fit through alleys (hẻm) that cars cannot.
 - **Ambient life**: traffic following lanes + traffic lights (right-hand traffic), parked
-  vehicles, pedestrians on sidewalks; they react (brake, honk, flee, cower).
+  vehicles, pedestrians on sidewalks; they react (brake, swerve, honk, flee, cower).
 - **Pursuit ("TRACE", Vietnamese label "ĐỘ LỆCH")**: level 0-5 shown as a segmented signal
   meter (not stars). Crimes witnessed raise it; guards chase on foot and in patrol SUVs;
   level 4-5 spawns Weavers and roadblocks. Breaking line of sight starts a cooldown; a

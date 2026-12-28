@@ -1,4 +1,4 @@
-import { Frustum, Matrix4, Vector3 } from 'three/webgpu';
+import { Frustum, Matrix4, StreamDrawUsage, Vector3 } from 'three/webgpu';
 
 /**
  * Objects whose shadow is drawn from another geometry than the visible one live on this layer: the sun's shadow camera
@@ -32,6 +32,8 @@ export class ViewCuller {
 		/** Changes when the sun moved, so users know that their list of shadow casters is old. */
 		this.sunX = 0;
 		this.shadows = true;
+		/** Question for seesAt(), castsAt() and distanceAt(): x, y, z, radius, height. Numbers in here cost no garbage, as arguments they do. */
+		this.at = new Float64Array( 5 );
 
 	}
 
@@ -51,13 +53,18 @@ export class ViewCuller {
 
 		_pv.copy( camera.matrixWorld ).invert().premultiply( camera.projectionMatrix );
 		this.frustum.setFromProjectionMatrix( _pv, camera.coordinateSystem );
-		this.frustum.planes.forEach( ( q, i ) => { const o = i * 4; this._p[ o ] = q.normal.x; this._p[ o + 1 ] = q.normal.y; this._p[ o + 2 ] = q.normal.z; this._p[ o + 3 ] = q.constant; } );
+		for ( let i = 0, o = 0; i < 6; i ++, o += 4 ) { const q = this.frustum.planes[ i ]; this._p[ o ] = q.normal.x; this._p[ o + 1 ] = q.normal.y; this._p[ o + 2 ] = q.normal.z; this._p[ o + 3 ] = q.constant; }
 		this.x = m[ 12 ]; this.y = m[ 13 ]; this.z = m[ 14 ];
 		this.fx = view.x; this.fz = view.z;
 		this.zoom = Math.min( 1, 1 / ( p[ 5 ] * TAN_REF ) );
 		if ( d ) { k[ 20 ] = d.x; k[ 21 ] = d.y; const s = - 1 / Math.max( 0.2, d.y ); this._sx = d.x * s; this._sz = d.z * s; this.sunX = this._sx; }
 
 	}
+
+	/** Same as sees(), casts() and distance() for what is in `at`; for loops over everything that moves. */
+	seesAt() { const a = this.at; return this.sees( a[ 0 ], a[ 1 ], a[ 2 ], a[ 3 ] ); }
+	castsAt( max ) { const a = this.at; return this.casts( a[ 0 ], a[ 1 ], a[ 2 ], a[ 3 ], a[ 4 ], max ); }
+	distanceAt() { const a = this.at; return this.distance( a[ 0 ], a[ 1 ], a[ 2 ] ); }
 
 	/** Does a sphere touch the view? */
 	sees( x, y, z, r ) {
@@ -86,7 +93,7 @@ export class ViewCuller {
 	}
 
 	/** Squared-distance free helper: horizontal + vertical distance to the camera, corrected for zoom. */
-	distance( x, y, z ) { return Math.hypot( x - this.x, y - this.y, z - this.z ) * this.zoom; }
+	distance( x, y, z ) { const dx = x - this.x, dy = y - this.y, dz = z - this.z; return Math.sqrt( dx * dx + dy * dy + dz * dz ) * this.zoom; }
 
 }
 
@@ -103,11 +110,41 @@ export function pickLod( distances, d, current, scale = 1 ) {
 
 }
 
-/** Marks the first `n` elements of a dynamic attribute for upload instead of the whole buffer. */
+/**
+ * Tells three.js that nothing below `group` ever moves: it stops walking there for matrices, which it otherwise does for every
+ * object and every render. `moving`: a part of it that is still walked. Children added later must have an identity transform.
+ */
+export function freeze( group, moving = null ) {
+
+	group.updateMatrixWorld( true );
+	group.updateMatrixWorld = moving ? ( force ) => moving.updateMatrixWorld( force ) : () => {};
+
+}
+
+/** Called by three.js after an upload. */
+function uploaded() { this.updateRanges[ 0 ].count = 0; }
+
+/**
+ * Usage of all buffers that go through uploadRange(). Not DynamicDrawUsage: three.js uploads those again for every render,
+ * changed or not.
+ */
+export const INSTANCE_USAGE = StreamDrawUsage;
+
+/**
+ * Marks the first `n` elements of an instance attribute for upload instead of the whole buffer. What was marked before and
+ * not drawn yet stays marked. Every attribute keeps one range object for good, so this allocates nothing.
+ */
 export function uploadRange( attribute, n ) {
 
-	attribute.clearUpdateRanges();
-	attribute.addUpdateRange( 0, n * attribute.itemSize );
+	if ( attribute.clearUpdateRanges !== uploaded ) {
+
+		attribute.clearUpdateRanges(); attribute.addUpdateRange( 0, 0 );
+		attribute.clearUpdateRanges = uploaded;
+
+	}
+
+	const range = attribute.updateRanges[ 0 ], count = n * attribute.itemSize;
+	if ( count > range.count ) range.count = count;
 	attribute.needsUpdate = true;
 
 }

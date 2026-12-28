@@ -6,6 +6,10 @@ import { STORY } from './missions-story.js';
 import { COURIER, TAXI } from './missions-jobs.js';
 
 const GIVER_MODEL = { sau: 'char_ped_vendor', moc: 'char_ped_student' };
+/** Seconds after waking up during which a failed story mission can be tried again on the spot. */
+const RETRY = 90;
+/** What the player has at least when they try again. */
+const RETRY_ARMOR = 50;
 const LEAVE_VEHICLE = 90, LEAVE_CHARACTER = 40;
 
 /**
@@ -22,6 +26,10 @@ export function createMissions( game ) {
 	let run = null, contact = null, slow = 0, dirty = true, cabTime = 0, callIn = 0, contacts = [], couriers = [];
 	const entries = [], lines = [], leftovers = [];
 	let lineTime = 0;
+	/** How far the last failed story mission got: { def, state, at }. */
+	let saved = null;
+	/** The mission that can be tried again right now: { def, origin, left }. */
+	let retry = null;
 	const contactSpec = { x: 0, z: 0, radius: 1.5, color: '#ffd24a', kind: 'beam' };
 	const courierSpecs = [];
 	/** What `next` hands out; filled in by refresh(). */
@@ -79,7 +87,9 @@ export function createMissions( game ) {
 	function begin( def, origin ) {
 
 		host.hush();
+		retry = null;
 		run = new MissionRun( host, def );
+		if ( saved?.def === def ) run.resume = saved.state; else saved = null;
 		run.origin = origin;
 		api.active = run.view;
 		dirty = true;
@@ -103,12 +113,22 @@ export function createMissions( game ) {
 		/** Keeps an entity alive until the player has gone away. */
 		leave( e ) { if ( ! e || e.removed || leftovers.includes( e ) ) return; e.owner = 'player'; if ( e.type === 'vehicle' ) { e.locked = false; e.sirenOn = false; } leftovers.push( e ); },
 
+		remember( r, state, at ) {
+
+			if ( r !== run || r.ended ) return;
+			saved = { def: r.def, state, at: { x: at.x, z: at.z, heading: at.heading ?? 0 }, tries: 0 };
+			toast( t( 'ms.checkpoint' ), 'good', 2.5 );
+
+		},
+
 		finish( r, ok, reason = ok ? 'done' : 'abort' ) {
 
 			if ( r !== run || r.ended ) return;
 			const { def } = r, title = r.view.title, { economy, combat } = game.systems, stats = game.profile.stats;
 			run = null; api.active = null; dirty = true;
 			r.cleanup();
+			if ( ok || reason === 'abort' ) saved = null;
+			retry = ! ok && reason !== 'abort' && def.kind === 'story' ? { def, origin: r.origin, left: RETRY, x: game.player.x, z: game.player.z } : null;
 			if ( ok ) {
 
 				if ( def.kind === 'story' ) { game.profile.missions[ def.id ] = 'done'; stats.missions = ( stats.missions ?? 0 ) + 1; }
@@ -145,9 +165,31 @@ export function createMissions( game ) {
 	/** Started by the player: says why when it is not possible. */
 	function request( id ) { if ( run ) toast( t( 'ms.busy' ) ); else if ( game.systems.trace.level > 0 ) toast( t( 'ms.hot' ), 'bad' ); else api.start( id ); }
 
+	/** Straight back into the mission that was just lost, at its last checkpoint and with enough to stand a chance. */
+	function tryAgain() {
+
+		if ( ! retry || run ) return;
+		const { def, origin } = retry, at = saved?.def === def ? saved.at : origin, c = game.player.character, { combat, trace } = game.systems;
+		if ( trace.level > 0 ) trace.clear();
+		game.systems.enforcers.standDown?.( true );
+		game.player.spawn( at.x, at.z, at.heading ?? 0, 'teleport' );
+		// who keeps failing at the same place gets a thicker vest
+		if ( saved?.def === def ) saved.tries ++;
+		c.health = c.maxHealth; c.armor = Math.max( c.armor, Math.min( 100, RETRY_ARMOR * ( saved?.def === def ? saved.tries : 1 ) ) );
+		if ( combat.weapon === 'fists' && combat.owned.length > 1 ) combat.equip( combat.owned[ 1 ] );
+		begin( def, origin );
+		run?.rearm();
+
+	}
+
+	/** Where they woke up the offer comes before the food stall next door; once they walk off it only fills the gaps. */
+	const retryFirst = () => retry !== null && ( game.player.x - retry.x ) ** 2 + ( game.player.z - retry.z ) ** 2 < 14 * 14;
+	const canRetry = () => ! run && retry !== null && ! game.player.character.dead;
+
 	function registerPoints() {
 
 		const { interactions } = game.systems;
+		interactions.register( { anywhere: true, where: 'any', maxSpeed: 99, hold: 0.5, first: retryFirst, enabled: canRetry, text: () => t( saved?.def === retry?.def ? 'ms.retryFrom' : 'ms.retry', { title: t( retry.def.title ) } ), onInteract: tryAgain } );
 		contacts.forEach( ( p, i ) => {
 
 			const m = STORY[ i ];
@@ -251,6 +293,7 @@ export function createMissions( game ) {
 			for ( const p of couriers ) courierSpecs.push( { x: p.x, z: p.z, radius: 2.4, color: '#27d9c8', kind: 'ring' } );
 			events.on( 'player:wasted', () => run?.fail( 'wasted' ) );
 			events.on( 'player:caught', () => run?.fail( 'caught' ) );
+			events.on( 'player:spawn', ( { x, z } ) => { if ( retry ) { retry.x = x; retry.z = z; } } );
 			events.on( 'vehicle:enter', ( { character } ) => { if ( character === game.player.character ) cabTime = 0; } );
 			events.on( 'settings:change', ( { key } ) => { if ( key === 'language' ) { run?.refreshText(); refresh(); } } );
 			refresh();
@@ -264,11 +307,14 @@ export function createMissions( game ) {
 				if ( id === 'taxi' && ! inTaxi() ) { const l = game.world.city.nearestLane( p.x, p.z ); if ( p.vehicle ) p.exit(); p.character.enterVehicle( game.entities.spawnVehicle( 'veh_taxi', l, l.heading, { owner: 'player' } ), 0 ); game.camera.snap( l.heading ); }
 				const m = lookup( id );
 				if ( ! m?.origin ) return false;
+				saved = null;
 				if ( ! near( p, m.origin, 40 ) ) p.spawn( m.origin.x, m.origin.z, m.origin.heading, 'teleport' );
 				return begin( m.def, m.origin );
 
 			};
 
+			/** Tries the mission that was just lost again, as the prompt does. */
+			debug.missionRetry = () => { if ( ! retry ) return false; tryAgain(); return true; };
 			/** Completes the current objective. @returns text of the next one, or null when the mission has ended */
 			debug.missionSkip = () => { if ( ! run ) return null; const r = run; if ( r.step.skip?.( r ) !== false ) r.next(); return run ? run.view.objective : null; };
 
@@ -278,6 +324,7 @@ export function createMissions( game ) {
 
 			if ( ! game.player.character ) return;
 			cabTime += dt;
+			if ( retry && ! game.player.character.dead && game.player.inputEnabled && ( retry.left -= dt ) <= 0 ) retry = null;
 			if ( run ) try { run.update( dt ); } catch ( err ) { console.error( `[missions] ${ run?.def.id } stopped`, err ); run?.fail( 'abort' ); }
 			speak( dt );
 			if ( ( slow -= dt ) > 0 ) return;
@@ -294,6 +341,7 @@ export function createMissions( game ) {
 
 			if ( run ) { const r = run; run = null; api.active = null; r.cleanup( true ); }
 			host.hush();
+			saved = retry = null;
 			leftovers.length = 0; contact = null; slow = 0.5; callIn = 1.5; dirty = true; cabTime = 99;
 			registerPoints();
 			refresh();

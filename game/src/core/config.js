@@ -10,27 +10,29 @@ export const MAX_SUBSTEPS = 4;
  * `vehicleShadow` and `characterShadow` limit how far from the player something still casts a shadow (buildings always do,
  * within `shadowRange`). `traffic` and `pedestrians` are the population caps for the AI systems.
  * `textureSize`: edge of one wall tile in the array textures (read when the city is built, like `lightMapSize`).
+ * `mirror`: steps of the search for what [ wet ground, water ] mirrors, one texture read each, and the share of the mirror in the
+ * picture below which wet ground does without it (world/tsl/reflect.js).
  */
 export const QUALITY = {
 	low: {
 		pixelRatio: 0.85, antialias: false, shadows: true, shadowSize: 1024, shadowRange: 45, drawDistance: 420,
 		propDistance: 100, characterDistance: 75, lodScale: 0.55, propShadow: 26, vehicleShadow: 40, characterShadow: 20, detailShadows: false,
-		traffic: 14, pedestrians: 16, postfx: false, extraLights: 0, lightMapSize: 1024, detail: 0, textureSize: 512
+		traffic: 14, pedestrians: 16, postfx: false, extraLights: 0, lightMapSize: 1024, detail: 0, mirror: [ 0, 0, 0 ], textureSize: 512
 	},
 	medium: {
 		pixelRatio: 1, antialias: true, shadows: true, shadowSize: 2048, shadowRange: 70, drawDistance: 620,
 		propDistance: 150, characterDistance: 115, lodScale: 0.8, propShadow: 45, vehicleShadow: 65, characterShadow: 35, detailShadows: true,
-		traffic: 24, pedestrians: 28, postfx: true, extraLights: 2, lightMapSize: 1024, detail: 1, textureSize: 512
+		traffic: 24, pedestrians: 28, postfx: true, extraLights: 2, lightMapSize: 1024, detail: 1, mirror: [ 8, 8, 0.03 ], textureSize: 512
 	},
 	high: {
 		pixelRatio: 1.5, antialias: true, shadows: true, shadowSize: 2048, shadowRange: 90, drawDistance: 900,
 		propDistance: 210, characterDistance: 155, lodScale: 1, propShadow: 70, vehicleShadow: 90, characterShadow: 55, detailShadows: true,
-		traffic: 36, pedestrians: 44, postfx: true, extraLights: 2, lightMapSize: 2048, detail: 2, textureSize: 1024
+		traffic: 36, pedestrians: 44, postfx: true, extraLights: 2, lightMapSize: 2048, detail: 2, mirror: [ 12, 8, 0.03 ], textureSize: 1024
 	},
 	ultra: {
 		pixelRatio: 2, antialias: true, shadows: true, shadowSize: 4096, shadowRange: 130, drawDistance: 1500,
 		propDistance: 300, characterDistance: 220, lodScale: 1.6, propShadow: 110, vehicleShadow: 130, characterShadow: 90, detailShadows: true,
-		traffic: 50, pedestrians: 64, postfx: true, extraLights: 4, lightMapSize: 2048, detail: 2, textureSize: 1024
+		traffic: 50, pedestrians: 64, postfx: true, extraLights: 4, lightMapSize: 2048, detail: 2, mirror: [ 15, 15, 0 ], textureSize: 1024
 	}
 };
 
@@ -68,10 +70,14 @@ export const PLAYER = {
 
 export const CAMERA = {
 	fov: 62, near: 0.12,
-	foot: { distance: 4.1, height: 1.62, side: 0.42, pitchMin: - 1.15, pitchMax: 1.05 },
+	foot: { distance: 4.1, height: 1.62, side: 0.42, pitchMin: - 1.15, pitchMax: 1.05, sprintFov: 4, landing: 0.16 },
 	aim: { distance: 1.9, height: 1.6, side: 0.62, fov: 48 },
 	/** Per vehicle distances scale with the vehicle length. */
-	vehicle: { distance: 4.4, lengthScale: 0.72, height: 1.35, pitch: 0.17, speedFov: 20 },
+	vehicle: {
+		distance: 4.4, lengthScale: 0.72, height: 1.35, pitch: 0.17, speedFov: 21, speedDistance: 0.032, speedDistanceMax: 34,
+		/** surge: metres back per m/s2 of thrust; lookAhead: seconds of the turn seen in advance; lean: rad per m/s2 sideways; turnRate: rad/s at most */
+		surge: 0.045, lookAhead: 0.16, lean: 0.0016, turnRate: 2.8
+	},
 	sensitivity: 0.0023, padSensitivity: 2.6
 };
 

@@ -5,7 +5,7 @@
  */
 
 /** Contact record: normal points from B towards A; (cx, cz) is the contact point. */
-export const makeContact = () => ( { nx: 0, nz: 0, depth: 0, cx: 0, cz: 0 } );
+export const makeContact = () => ( { nx: NaN, nz: NaN, depth: NaN, cx: NaN, cz: NaN } );
 
 /** Circle A against box B. */
 export function circleBox( x, z, r, b, out ) {
@@ -52,19 +52,6 @@ export function boxCircle( a, x, z, r, out ) {
 
 }
 
-let _bestDepth, _bnx, _bnz;
-function axisTest( ax, az, a, b, dx, dz ) {
-
-	const ra = a.hx * Math.abs( ax * a.cos - az * a.sin ) + a.hz * Math.abs( ax * a.sin + az * a.cos );
-	const rb = b.hx * Math.abs( ax * b.cos - az * b.sin ) + b.hz * Math.abs( ax * b.sin + az * b.cos );
-	const d = dx * ax + dz * az;
-	const depth = ra + rb - Math.abs( d );
-	if ( depth <= 0 ) return false;
-	if ( depth < _bestDepth ) { _bestDepth = depth; const s = d < 0 ? - 1 : 1; _bnx = ax * s; _bnz = az * s; }
-	return true;
-
-}
-
 const SX = [ 1, 1, - 1, - 1 ], SZ = [ 1, - 1, - 1, 1 ];
 
 /** Oriented box A against oriented box B (separating axis test). */
@@ -73,9 +60,20 @@ export function boxBox( a, b, out ) {
 	const dx = a.x - b.x, dz = a.z - b.z;
 	const reach = a.hx + a.hz + b.hx + b.hz;
 	if ( dx * dx + dz * dz > reach * reach ) return false;
-	_bestDepth = Infinity;
-	if ( ! axisTest( a.cos, - a.sin, a, b, dx, dz ) || ! axisTest( a.sin, a.cos, a, b, dx, dz ) ||
-		! axisTest( b.cos, - b.sin, a, b, dx, dz ) || ! axisTest( b.sin, b.cos, a, b, dx, dz ) ) return false;
+	// How deep they overlap along the two axes of A, then of B. All in one place and without calls: this runs for every pair in every step.
+	const cd = Math.abs( a.cos * b.cos + a.sin * b.sin ), sd = Math.abs( a.cos * b.sin - a.sin * b.cos );
+	const ax = dx * a.cos - dz * a.sin, d0 = a.hx + b.hx * cd + b.hz * sd - Math.abs( ax );
+	if ( d0 <= 0 ) return false;
+	const az = dx * a.sin + dz * a.cos, d1 = a.hz + b.hx * sd + b.hz * cd - Math.abs( az );
+	if ( d1 <= 0 ) return false;
+	const bx = dx * b.cos - dz * b.sin, d2 = b.hx + a.hx * cd + a.hz * sd - Math.abs( bx );
+	if ( d2 <= 0 ) return false;
+	const bz = dx * b.sin + dz * b.cos, d3 = b.hz + a.hx * sd + a.hz * cd - Math.abs( bz );
+	if ( d3 <= 0 ) return false;
+	let depth = d0, s = ax < 0 ? - 1 : 1, nx = a.cos * s, nz = - a.sin * s;
+	if ( d1 < depth ) { depth = d1; s = az < 0 ? - 1 : 1; nx = a.sin * s; nz = a.cos * s; }
+	if ( d2 < depth ) { depth = d2; s = bx < 0 ? - 1 : 1; nx = b.cos * s; nz = - b.sin * s; }
+	if ( d3 < depth ) { depth = d3; s = bz < 0 ? - 1 : 1; nx = b.sin * s; nz = b.cos * s; }
 
 	// Contact point: mean of the corners of each box that are inside the other one.
 	let n = 0, cx = 0, cz = 0;
@@ -90,8 +88,25 @@ export function boxBox( a, b, out ) {
 
 	}
 
-	if ( n ) { out.cx = cx / n; out.cz = cz / n; } else { out.cx = a.x - _bnx * a.hx; out.cz = a.z - _bnz * a.hx; }
-	out.nx = _bnx; out.nz = _bnz; out.depth = _bestDepth;
+	if ( n ) { out.cx = cx / n; out.cz = cz / n; } else { out.cx = a.x - nx * a.hx; out.cz = a.z - nz * a.hx; }
+	out.nx = nx; out.nz = nz; out.depth = depth;
+	return true;
+
+}
+
+/**
+ * A corner clipped by less than `reach` metres counts as brushing past: when box A runs nose or tail first into B (box or circle) and
+ * would be clear after a small step aside, the contact in `out` is turned into a push to that side. Returns true when it was.
+ */
+export function brushPast( a, b, circle, reach, out ) {
+
+	if ( Math.abs( out.nx * a.sin + out.nz * a.cos ) < 0.7 ) return false;
+	const side = ( a.x - b.x ) * a.cos - ( a.z - b.z ) * a.sin;
+	const rb = circle ? b.r : b.hx * Math.abs( a.cos * b.cos + a.sin * b.sin ) + b.hz * Math.abs( a.cos * b.sin - a.sin * b.cos );
+	const depth = a.hx + rb - Math.abs( side );
+	if ( depth <= 0 || depth > reach ) return false;
+	const s = side < 0 ? - 1 : 1;
+	out.nx = a.cos * s; out.nz = - a.sin * s; out.depth = depth;
 	return true;
 
 }

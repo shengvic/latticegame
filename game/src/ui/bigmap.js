@@ -1,6 +1,7 @@
 import { h, createPointerGrab } from './dom.js';
 import { WORLD } from '../core/config.js';
 import { COLORS, distanceText, drawCity, drawGlyph, eachPursuer, missionBlips, missionTarget, serviceBlips } from './map-common.js';
+import { hypot } from '../systems/enforcer-nav.js';
 
 const LEGEND = [ 'player', 'target', 'waypoint', 'story', 'courier', 'taxi', 'clinic', 'vendor', 'scrub', 'garage', 'enforcer', 'weaver' ];
 const MIN_SPAN = 180, MARGIN = 640;
@@ -154,7 +155,7 @@ export function createBigmap( game ) {
 
 	}
 
-	function hitAt( px, py ) { for ( let i = hits.length - 1; i >= 0; i -- ) if ( Math.hypot( hits[ i ].x - px, hits[ i ].y - py ) < Math.max( 11, hits[ i ].r ) ) return hits[ i ]; return null; }
+	function hitAt( px, py ) { for ( let i = hits.length - 1; i >= 0; i -- ) if ( hypot( hits[ i ].x - px, hits[ i ].y - py ) < Math.max( 11, hits[ i ].r ) ) return hits[ i ]; return null; }
 
 	function showTip( px, py ) {
 
@@ -162,7 +163,7 @@ export function createBigmap( game ) {
 		canvas.style.cursor = drag.moved ? 'grabbing' : hit ? 'pointer' : 'crosshair';
 		if ( ! hit || drag.moved ) { tip.style.display = 'none'; return; }
 		const p = game.player;
-		tip.textContent = hit.kind === 'player' ? hit.name : `${ hit.name } · ${ distanceText( game, Math.hypot( hit.wx - p.x, hit.wz - p.z ) ) }`;
+		tip.textContent = hit.kind === 'player' ? hit.name : `${ hit.name } · ${ distanceText( game, hypot( hit.wx - p.x, hit.wz - p.z ) ) }`;
 		tip.style.display = 'block';
 		const left = Math.min( w - tip.offsetWidth - 8, Math.max( 8, hit.x - tip.offsetWidth / 2 ) );
 		tip.style.transform = `translate(${ Math.round( left ) }px, ${ Math.round( hit.y > hgt * 0.2 ? hit.y - hit.r - tip.offsetHeight - 8 : hit.y + hit.r + 8 ) }px)`;
@@ -260,9 +261,9 @@ export function createBigmap( game ) {
 			const p = pinch.get( e.pointerId );
 			if ( p && pinch.size === 2 ) {
 
-				const [ a, b ] = pinch.values(), before = Math.hypot( a.x - b.x, a.y - b.y );
+				const [ a, b ] = pinch.values(), before = hypot( a.x - b.x, a.y - b.y );
 				p.x = e.offsetX; p.y = e.offsetY;
-				const after = Math.hypot( a.x - b.x, a.y - b.y );
+				const after = hypot( a.x - b.x, a.y - b.y );
 				if ( before > 4 && after > 4 ) zoomAt( ( a.x + b.x ) / 2, ( a.y + b.y ) / 2, after / before );
 				return;
 
@@ -272,7 +273,7 @@ export function createBigmap( game ) {
 			if ( drag.on ) {
 
 				const dx = e.offsetX - drag.x, dy = e.offsetY - drag.y;
-				if ( ! drag.moved && Math.hypot( dx, dy ) < 5 ) return;
+				if ( ! drag.moved && hypot( dx, dy ) < 5 ) return;
 				drag.moved = true; drag.x = e.offsetX; drag.y = e.offsetY;
 				view.x -= dx / view.k; view.z -= dy / view.k;
 				clampView();

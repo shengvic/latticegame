@@ -43,7 +43,7 @@ function lquad( mb, f, u0, u1, o, y0, y1, r ) {
 /**
  * Writes one building into the builders of its chunk.
  * @param get (materialKey) => MeshBuilder; keys: facade styles, 'shopfront', 'detail', 'signs'
- * @param emitters receives { x, z, color, power, radius } for the baked city light
+ * @param emitters receives { x, z, color, power, radius, sharp } for the baked city light; `y` (middle of the sign) is for the halos in fx/air-lights.js
  */
 export function meshBuilding( b, get, atlas, emitters ) {
 
@@ -97,7 +97,7 @@ export function meshBuilding( b, get, atlas, emitters ) {
 		signs.setInfo( b.seed, 1.5, 0.12, 0 ).setColor( 0xffffff );
 		lquad( signs, front, u, u + w, - 0.6, y, y + h, ad );
 		const p = at( front, front.W / 2, 7 );
-		emitters.push( { x: p[ 0 ], z: p[ 1 ], color: ad.color, power: 0.55, radius: 13 } );
+		emitters.push( { x: p[ 0 ], y: y + h / 2, z: p[ 1 ], color: ad.tone, power: 0.55, radius: 13, sharp: 0.6 } );
 
 	}
 
@@ -287,7 +287,7 @@ function shopSigns( b, f, get, atlas, emitters, rnd ) {
 		signs.setInfo( b.seed + k, 1.25, 0.03, rnd( 100 + k ) < 0.06 ? 1 : 0 ).setColor( 0xffffff );
 		lquad( signs, f, u, u + w, 0.18, y, y + h, cell );
 		const p = at( f, cw * ( k + 0.5 ), 1.6 );
-		emitters.push( { x: p[ 0 ], z: p[ 1 ], color: cell.color, power: 0.5, radius: 6 } );
+		emitters.push( { x: p[ 0 ], y: y + h / 2, z: p[ 1 ], color: cell.tone, power: 0.5, radius: 6, sharp: 0.9 } );
 
 		if ( rnd( 110 + k ) < 0.55 ) { // awning
 
@@ -313,7 +313,7 @@ function shopSigns( b, f, get, atlas, emitters, rnd ) {
 		lbox( detail, f, u - 0.065, u + 0.065, o - 0.04, o + w + 0.04, y - 0.05, y + h + 0.05, 63 );
 		lbox( detail, f, u - 0.03, u + 0.03, 0, o, y + h * 0.8, y + h * 0.8 + 0.06, 63 );
 		const p = at( f, u, 1.5 );
-		emitters.push( { x: p[ 0 ], z: p[ 1 ], color: cell.color, power: 0.75, radius: 8 } );
+		emitters.push( { x: p[ 0 ], y: y + h / 2, z: p[ 1 ], color: cell.tone, power: 0.75, radius: 8, sharp: 1.6 } );
 
 	}
 

@@ -5,7 +5,7 @@ import { MeshBuilder } from './mesh-builder.js';
 import { meshBuilding } from './building-mesh.js';
 import { createLandmarks } from './landmarks.js';
 import { createSignAtlas, createSignMaterial } from './signs.js';
-import { bakeCityLight } from './city-light.js';
+import { bakeCityMaps } from './city-light.js';
 import { setLightMap } from './tsl/common.js';
 import { createFacadeMaterial, createShopfrontMaterial, STYLES } from './tsl/facades.js';
 import { createDetailMaterial, PATTERN } from './tsl/detail.js';
@@ -31,7 +31,8 @@ export class CityMesh {
 
 		// 1. geometry first: it also reports the light sources for the baked city light
 		const atlas = createSignAtlas( assets );
-		const emitters = [];
+		/** Every lamp and sign of the city; fx/air-lights.js hangs halos on those that know their height. */
+		const emitters = this.emitters = [];
 		const builders = Array.from( { length: N * N }, () => new Map() );
 		const chunkOf = ( x, z ) => builders[ clampI( ( z + HALF ) / CHUNK ) * N + clampI( ( x + HALF ) / CHUNK ) ];
 		const getter = ( map ) => ( key ) => { let b = map.get( key ); if ( ! b ) map.set( key, b = new MeshBuilder() ); return b; };
@@ -58,7 +59,8 @@ export class CityMesh {
 		if ( core ) emitters.push( { x: core.x, z: core.z, color: 0xffb85a, power: 1, radius: 55 } );
 
 		// 2. materials (the light map must exist before any of them is created)
-		setLightMap( bakeCityLight( emitters, quality.lightMapSize ) );
+		const maps = bakeCityMaps( emitters, city, quality.lightMapSize );
+		setLightMap( maps.light, maps.city );
 		this.materials = { shopfront: createShopfrontMaterial( facades.shopfront !== 'procedural' ? assets.buildTextureArray( assets.textureSet( 'tex_shopfront_' ) ) : null ), detail: createDetailMaterial( { assets } ), signs: createSignMaterial( atlas ) };
 		for ( const style of Object.keys( STYLES ) ) this.materials[ style ] = createFacadeMaterial( style, facades[ style ] !== 'procedural' ? assets.buildTextureArray( assets.textureSet( TILE_SETS[ style ] ) ) : null );
 
@@ -164,7 +166,7 @@ export class CityMesh {
 	cull( x, z, drawDistance ) {
 
 		const max = drawDistance + CHUNK * 0.75;
-		for ( const c of this.chunks ) c.group.visible = Math.hypot( c.x - x, c.z - z ) < max;
+		for ( let i = 0; i < this.chunks.length; i ++ ) { const c = this.chunks[ i ], dx = c.x - x, dz = c.z - z; c.group.visible = dx * dx + dz * dz < max * max; }
 
 	}
 

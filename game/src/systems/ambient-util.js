@@ -3,12 +3,15 @@ import { SIGNAL } from '../world/roads.js';
 
 /** Shared helpers of the ambient AI (traffic, parked cars, pedestrians). Nothing here allocates after start-up. */
 
-const _pv = new Matrix4(), _sphere = new Sphere(), _eye = { x: 0, y: 0, z: 0 }, _to = { x: 0, y: 0, z: 0 };
+const _pv = new Matrix4(), _sphere = new Sphere(), _eye = { x: NaN, y: NaN, z: NaN }, _to = { x: NaN, y: NaN, z: NaN };
 
 /** Answers "could the player see something at (x, z)?", so nothing pops in or out in view. */
 export class Sight {
 
-	constructor( game ) { this.game = game; this.frustum = new Frustum(); this.time = - 1; }
+	constructor( game ) { this.game = game; this.frustum = new Frustum(); this.time = this.view = - 1; }
+
+	/** The clock starts again with a new game: what was seen at the same time of the last one must not count. */
+	reset() { this.time = this.view = - 1; }
 
 	/** Refreshes the frustum at most once per simulation step. */
 	_sync() {
@@ -16,9 +19,17 @@ export class Sight {
 		const { game } = this;
 		if ( this.time === game.time ) return;
 		this.time = game.time;
-		const cam = game.render.camera, p = cam.position;
-		this.frustum.setFromProjectionMatrix( _pv.multiplyMatrices( cam.projectionMatrix, cam.matrixWorldInverse ), cam.coordinateSystem );
+		const p = game.render.camera.position;
 		_eye.x = p.x; _eye.y = p.y; _eye.z = p.z;
+
+	}
+
+	_syncView() {
+
+		const { game } = this, cam = game.render.camera;
+		if ( this.view === game.time ) return;
+		this.view = game.time;
+		this.frustum.setFromProjectionMatrix( _pv.multiplyMatrices( cam.projectionMatrix, cam.matrixWorldInverse ), cam.coordinateSystem );
 
 	}
 
@@ -29,8 +40,9 @@ export class Sight {
 	sees( x, z, r ) {
 
 		this._sync();
-		const dx = x - _eye.x, dz = z - _eye.z, d = Math.hypot( dx, dz );
+		const dx = x - _eye.x, dz = z - _eye.z, d = Math.sqrt( dx * dx + dz * dz );
 		if ( d < 8 ) return true;
+		this._syncView();
 		_sphere.center.set( x, 1, z ); _sphere.radius = r + 1;
 		if ( ! this.frustum.intersectsSphere( _sphere ) ) return false;
 		if ( this._clear( x, z ) ) return true;
@@ -58,9 +70,12 @@ export function dayFactor( hour, column ) {
 }
 
 /** Position and unit tangent on a lane at arc length s: out = { x, z, tx, tz }. Right-hand side is (-tz, tx). */
-export function laneFrame( lane, s, out ) {
+export function laneFrame( lane, s, out ) { out.s = s; return frameAt( lane, out ); }
 
-	const p = lane.points, cum = lane.cum, last = cum.length - 1;
+/** The same with the arc length in `out.s`: for loops, where a number handed over would cost an object each time. */
+export function frameAt( lane, out ) {
+
+	const s = out.s, p = lane.points, cum = lane.cum, last = cum.length - 1;
 	let k = 1;
 	while ( k < last && cum[ k ] < s ) k ++;
 	const seg = cum[ k ] - cum[ k - 1 ] || 1, ax = p[ k * 2 - 2 ], az = p[ k * 2 - 1 ];
@@ -85,10 +100,10 @@ export function redLeft( city, interId, axis ) {
 /** Areas that stay empty for a while (scripted scenes): fixed ring of records. */
 export class QuietZones {
 
-	constructor() { this.list = Array.from( { length: 8 }, () => ( { x: 0, z: 0, r: 0, until: 0 } ) ); this.n = 0; }
+	constructor() { this.list = Array.from( { length: 8 }, () => ( { x: NaN, z: NaN, r: NaN, until: NaN } ) ); this.n = 0; this.reset(); }
 	add( x, z, r, until ) { const q = this.list[ this.n ++ % 8 ]; q.x = x; q.z = z; q.r = r; q.until = until; }
 	has( x, z, now ) { for ( const q of this.list ) if ( q.until > now && ( q.x - x ) ** 2 + ( q.z - z ) ** 2 < q.r * q.r ) return true; return false; }
-	reset() { for ( const q of this.list ) q.until = 0; }
+	reset() { this.n = 0; for ( const q of this.list ) q.x = q.z = q.r = q.until = 0; }
 
 }
 

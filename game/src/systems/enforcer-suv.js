@@ -1,4 +1,5 @@
 import { angleDelta, approach, clamp } from '../core/math.js';
+import { hypot } from './enforcer-nav.js';
 
 /** Top pursuit speed by trace level (m/s). A sports car (59) always gets away, a hatchback (39) has to use its corners. */
 const CRUISE = [ 12, 20, 26, 29, 31, 33 ];
@@ -30,6 +31,8 @@ export class Suv {
 		/** 0 rams from behind, 1 tries to get in front. */
 		this.role = 0;
 		this.dist = 999; this.sees = false;
+		/** Time since the last update(), see enforcers.js. */
+		this.lag = P.units.length % 2 / 60;
 		this.thinkT = 0; this.waitT = 0; this.stopT = 0; this.free = false; this.arrived = false;
 		/** Current road leg: edge being driven and the intersection it leads to; -1 = none. */
 		this.edge = - 1; this.to = - 1; this.next = - 1; this.nextEdge = - 1; this.final = false;
@@ -52,7 +55,7 @@ export class Suv {
 	update( dt ) {
 
 		const { P, v } = this, k = v.controls;
-		this.dist = Math.hypot( P.tx - v.x, P.tz - v.z );
+		this.dist = hypot( P.tx - v.x, P.tz - v.z );
 		if ( ! v.driver || this.fixed ) {
 
 			this.mode = 'parked';
@@ -154,8 +157,9 @@ export class Suv {
 		if ( road?.type === 'edge' ) edge = road.ref.id;
 		else if ( road?.type === 'inter' ) {
 
-			// inside an intersection: commit to the exit once
-			if ( this.edge >= 0 && ( net.edges[ this.edge ].a === road.ref.id || net.edges[ this.edge ].b === road.ref.id ) && this.to !== road.ref.id ) { this.follow( wander ); return; }
+			// inside an intersection: commit to the exit once. `to` has to be the far end of that road: on the player's own road (`final`) it is not kept up.
+			const c = this.edge >= 0 ? net.edges[ this.edge ] : null;
+			if ( c !== null && ( c.a === road.ref.id && this.to === c.b || c.b === road.ref.id && this.to === c.a ) ) { this.follow( wander ); return; }
 			const e = this.exit( road.ref.id, - 1, wander );
 			if ( e >= 0 ) { this.edge = e; const q = net.edges[ e ]; this.to = q.a === road.ref.id ? q.b : q.a; this.follow( wander ); }
 			return;
@@ -171,8 +175,8 @@ export class Suv {
 		const A = net.intersections[ q.a ], B = net.intersections[ q.b ];
 		const ax = q.axis === 'z' ? 0 : - 1, az = q.axis === 'z' ? - 1 : 0, f = v.sin * ax + v.cos * az;
 		const turn = 18 + Math.max( 0, v.speed ) * 2.2, far = this.leaving ? - 1 : 1;
-		const ca = ( Math.hypot( A.x - v.x, A.z - v.z ) + Math.min( 5000, nav.roadField[ q.a ] ) ) * far + ( f < - 0.2 ? turn : 0 );
-		const cb = ( Math.hypot( B.x - v.x, B.z - v.z ) + Math.min( 5000, nav.roadField[ q.b ] ) ) * far + ( f > 0.2 ? turn : 0 );
+		const ca = ( hypot( A.x - v.x, A.z - v.z ) + Math.min( 5000, nav.roadField[ q.a ] ) ) * far + ( f < - 0.2 ? turn : 0 );
+		const cb = ( hypot( B.x - v.x, B.z - v.z ) + Math.min( 5000, nav.roadField[ q.b ] ) ) * far + ( f > 0.2 ? turn : 0 );
 		this.edge = edge; this.to = ca <= cb ? q.a : q.b;
 		this.follow( wander );
 
@@ -199,8 +203,8 @@ export class Suv {
 			if ( wander && id === keep ) return keep;
 			const q = net.edges[ id ], o = q.a === i ? q.b : q.a, O = net.intersections[ o ];
 			let c;
-			if ( this.leaving ) c = - Math.hypot( O.x - P.tx, O.z - P.tz ) + game.rng.next() * 40;
-			else if ( wander ) c = Math.max( 0, Math.hypot( O.x - P.kx, O.z - P.kz ) - 110 ) * 5 + game.rng.next() * 100;
+			if ( this.leaving ) c = - hypot( O.x - P.tx, O.z - P.tz ) + game.rng.next() * 40;
+			else if ( wander ) c = Math.max( 0, hypot( O.x - P.kx, O.z - P.kz ) - 110 ) * 5 + game.rng.next() * 100;
 			else c = q.length + nav.roadField[ o ];
 			if ( from < 0 && ! wander ) c += ( 1 - ( v.sin * Math.sign( O.x - n.x ) * ( q.axis === 'x' ? 1 : 0 ) + v.cos * Math.sign( O.z - n.z ) * ( q.axis === 'z' ? 1 : 0 ) ) ) * 12;
 			if ( c < bd ) { bd = c; best = id; }
@@ -241,7 +245,7 @@ export class Suv {
 		const n = net.intersections[ this.to ], s = Math.sign( z ? n.z - ( q.z0 + q.z1 ) / 2 : n.x - ( q.x0 + q.x1 ) / 2 ) || 1;
 		const pos = z ? v.z : v.x, end = z ? n.z : n.x;
 		const e2 = this.nextEdge >= 0 && this.nextEdge !== this.edge ? net.edges[ this.nextEdge ] : null, turning = e2 !== null && e2.axis !== q.axis;
-		if ( Math.hypot( P.kx - v.x, P.kz - v.z ) > 70 ) this.arrived = false;
+		if ( hypot( P.kx - v.x, P.kz - v.z ) > 70 ) this.arrived = false;
 		let vmax = cruise;
 		if ( ! turning ) this.along( q, pos, s, look, 0 );
 		else {
@@ -276,7 +280,7 @@ export class Suv {
 
 	towards( x, z, speed ) {
 
-		const v = this.v, dx = x - v.x, dz = z - v.z, d = Math.hypot( dx, dz ) || 1;
+		const v = this.v, dx = x - v.x, dz = z - v.z, d = hypot( dx, dz ) || 1;
 		this._dx = dx / d; this._dz = dz / d; this._desired = speed;
 
 	}
@@ -342,7 +346,7 @@ export class Suv {
 				this.stuckT = 0; this.goodT = 0; this.fails ++;
 				this.reverseT = 0.9 + this.fails * 0.25;
 				this.reverseSteer = this.fails % 2 ? ( err > 0 ? 1 : - 1 ) : ( err > 0 ? - 1 : 1 );
-				if ( this.fails >= 3 && this.dist < 55 && this.P.knownAge < 4 ) this.dismount();
+				if ( this.fails >= 3 && ! this.leaving && this.dist < 55 && this.P.knownAge < 4 ) this.dismount();
 
 			}
 
@@ -369,10 +373,10 @@ export class Suv {
 		const side = ( P.tx - v.x ) * - v.cos + ( P.tz - v.z ) * v.sin; // + = right
 		v.localToWorld( side > 0 ? - 1.1 : 1.1, 0.4, point );
 		muzzle.x = point.x; muzzle.y = 1.3; muzzle.z = point.z;
-		const dx = P.tx - muzzle.x, dy = P.targetEye.y - 0.2 - 1.3, dz = P.tz - muzzle.z, l = Math.hypot( dx, dy, dz ) || 1;
+		const dx = P.tx - muzzle.x, dy = P.targetEye.y - 0.2 - 1.3, dz = P.tz - muzzle.z, l = hypot( dx, dy, dz ) || 1;
 		dir.x = dx / l; dir.y = dy / l; dir.z = dz / l;
 		if ( this.burst <= 0 ) this.burst = game.rng.int( 2, 5 );
-		game.systems.combat.fire( c, P.level > 3 ? 'smg' : 'pistol', muzzle, dir, 0.06 * ( 1 + this.dist / 25 ) * ( 1 + Math.hypot( v.vx - P.tvx, v.vz - P.tvz ) / 12 ) * ( 1 + P.tspeed / 20 ) );
+		game.systems.combat.fire( c, P.level > 3 ? 'smg' : 'pistol', muzzle, dir, 0.06 * ( 1 + this.dist / 25 ) * ( 1 + hypot( v.vx - P.tvx, v.vz - P.tvz ) / 12 ) * ( 1 + P.tspeed / 20 ) );
 		this.fireT = -- this.burst > 0 ? 0.17 : game.rng.range( 1.4, 2.6 );
 
 	}

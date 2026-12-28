@@ -60,7 +60,7 @@ export class VehicleSounds {
 		if ( ! slot ) {
 
 			const mine = vehicle === this.game.player.vehicle;
-			if ( ! mine && Math.hypot( vehicle.x - this.listener.x, vehicle.z - this.listener.z ) > SKID_RANGE ) return;
+			if ( ! mine && ( vehicle.x - this.listener.x ) ** 2 + ( vehicle.z - this.listener.z ) ** 2 > SKID_RANGE * SKID_RANGE ) return;
 			slot = spare ?? ( mine ? this.skids[ 0 ] : null );
 			if ( ! slot ) return;
 			if ( slot.vehicle ) slot.free();
@@ -170,7 +170,7 @@ export class VehicleSounds {
 
 			const v = vehicles[ i ];
 			if ( v === except || v.removed || ! match( v ) ) continue;
-			let d = Math.hypot( v.x - l.x, v.z - l.z );
+			let d = Math.sqrt( ( v.x - l.x ) ** 2 + ( v.z - l.z ) ** 2 );
 			for ( let k = 0; k < slots.length; k ++ ) if ( slots[ k ].vehicle === v ) d *= 0.85;
 			if ( d >= dist[ n - 1 ] ) continue;
 			let k = n - 1;

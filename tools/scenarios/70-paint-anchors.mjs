@@ -1,5 +1,10 @@
 /** Paint goes exactly where the tint mask says; lenses and lamp glow sit on the real models. Leaves close-up shots. */
-export const options = { width: 960, height: 540 };
+export const options = { width: 960, height: 540, async route( page ) {
+
+	// the game frees the pixels of the tint masks once the GPU has them (dropAfterUpload); this test compares pictures with them
+	await page.route( '**/src/core/assets.js', async ( r ) => { const res = await r.fetch(); await r.fulfill( { response: res, body: ( await res.text() ).replace( 'texture.image.data = null;', '' ) } ); } );
+
+} };
 
 const VEHICLES = [ 'veh_hatch', 'veh_sport', 'veh_van', 'veh_scooter' ];
 

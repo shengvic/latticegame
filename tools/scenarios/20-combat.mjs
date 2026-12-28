@@ -83,10 +83,15 @@ export async function run( page, h ) {
 		g.events.on( 'explosion', () => out.explosions ++ );
 		g.systems.trace.clear(); g.systems.enforcers.clear();
 		const lane = g.world.city.nearestLane( 76, 330, { heading: Math.PI } ), fx = Math.sin( lane.heading ), fz = Math.cos( lane.heading );
+		// Empty streets for this part: in about 1 run in 10 a scooter stood within 5 m of the target (parked there, or left
+		// by a rider who had just driven up), went up with it, was thrown some 10 m and exploded in turn: a third explosion,
+		// once right beside the far bystander. That is a chain reaction, which works, and not what this part measures.
+		d.setAmbient( 0 ); d.step( 0.1 );
 		d.teleport( lane.x, lane.z, lane.heading ); d.giveAll(); combat.equip( 'smg' );
 		const v = g.entities.get( d.spawnVehicle( 'veh_hatch', p.x + fx * 16, p.z + fz * 16, 0 ) );
 		const near = g.entities.get( d.spawnCharacter( 'char_ped_vendor', v.x + 3.4, v.z ) ), far = g.entities.get( d.spawnCharacter( 'char_ped_vendor', v.x + fx * 14, v.z + fz * 14 ) );
 		near.controller = far.controller = null;
+		out.farBy = {}; g.events.on( 'character:damage', ( e ) => { if ( e.character === far ) out.farBy[ e.kind ] = ( out.farBy[ e.kind ] ?? 0 ) + e.amount; } );
 		d.setInput( { aim: true } ); d.step( 0.6 );
 		let t = 0; while ( ! v.destroyed && t < 25 ) { const c = g.render.camera.position; g.camera.yaw = Math.atan2( v.x - c.x, v.z - c.z ); g.camera.pitch = Math.atan2( 0.8 - c.y, Math.hypot( v.x - c.x, v.z - c.z ) ); d.setInput( { aim: true, attack: true } ); d.step( 1 / 30 ); t += 1 / 30; }
 		d.setInput( null );
@@ -99,6 +104,7 @@ export async function run( page, h ) {
 		out.van = { health: w.health, moved: Math.hypot( w.x - x0, w.z - z0 ) };
 		// the player burns with his own car if he stays in
 		g.systems.trace.clear(); g.systems.enforcers.clear(); d.step( 0.1 );
+		d.setAmbient( 1 );
 		return out;
 
 	} );

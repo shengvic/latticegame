@@ -5,14 +5,33 @@
  * Rules against thrashing: every change is followed by a pause, going down needs two bad windows, going up needs a long
  * good stretch, a level that failed after a step up is blocked for minutes (the third time for good), and when stepping
  * down does not help (a 30 Hz display, a throttled tab, a slow CPU) the old level comes back and the target is relaxed.
+ * A step down that would not make the frame cheaper on this display is passed over, and one that cannot be enough as well.
  */
 
-/** Levels from cheap to expensive: [ preset, resolution scale ]. The scale multiplies the preset's pixel ratio. */
-export const LADDER = [ [ 'low', 0.65 ], [ 'low', 0.8 ], [ 'low', 1 ], [ 'medium', 0.8 ], [ 'medium', 1 ], [ 'high', 0.75 ], [ 'high', 1 ], [ 'ultra', 0.8 ], [ 'ultra', 1 ] ];
-const levelOf = ( preset ) => LADDER.findIndex( ( [ p, s ] ) => p === preset && s === 1 );
+/**
+ * Levels from cheap to expensive: [ preset, resolution scale, ...what is switched off ]. The scale multiplies the preset's pixel ratio.
+ * Within a preset the light shafts and the sharpening go first (nobody misses them), then resolution, which saves by far the
+ * most, then ambient occlusion, then the smooth edges (the only switch that needs new pipelines). The lights in the air carry
+ * the night, so they stay until the very end. Medium has no sharpening, low has none of the passes.
+ */
+export const LADDER = [
+	[ 'low', 0.65, 'air' ], [ 'low', 0.65 ], [ 'low', 0.8 ], [ 'low', 1 ],
+	[ 'medium', 0.8, 'shafts', 'ao', 'msaa' ], [ 'medium', 0.8, 'shafts', 'ao' ], [ 'medium', 0.8, 'shafts' ], [ 'medium', 1, 'shafts' ], [ 'medium', 1 ],
+	[ 'high', 0.75, 'shafts', 'sharpen', 'ao', 'msaa' ], [ 'high', 0.75, 'shafts', 'sharpen', 'ao' ], [ 'high', 0.75, 'shafts', 'sharpen' ], [ 'high', 1, 'shafts', 'sharpen' ], [ 'high', 1, 'shafts' ], [ 'high', 1 ],
+	[ 'ultra', 0.8 ], [ 'ultra', 1 ]
+];
+export const SWITCHES = [ 'shafts', 'sharpen', 'ao', 'msaa', 'air' ];
+const PRESETS = [ 'low', 'medium', 'high', 'ultra' ];
+export const levelOf = ( preset ) => LADDER.findIndex( ( l ) => l[ 0 ] === preset && l[ 1 ] === 1 && l.length === 2 );
+const samePicture = ( a, b ) => LADDER[ a ][ 0 ] === LADDER[ b ][ 0 ] && LADDER[ a ][ 1 ] === LADDER[ b ][ 1 ]; // but for a switch
+
+/** Cost of a pixel per preset and the share each switch saves; measured with the software renderer, good enough to compare levels. */
+const PIXEL = { low: 0.27, medium: 0.84, high: 1, ultra: 1.15 }, SAVES = { shafts: 0.04, sharpen: 0.04, ao: 0.07, msaa: 0.05, air: 0.01 };
+/** Pixel ratio of a preset on a display that is fine enough for all of them. */
+const RATIO = { low: 0.85, medium: 1, high: 1.5, ultra: 2 };
 
 /** Milliseconds. slow: below 45 fps; fast: 57 fps or more; spare: visible headroom on fast displays. */
-const T = { slow: 22, awful: 40, fast: 17.6, spare: 11, window: 1500, windowFrames: 20, settle: 2000, start: 2500, up: 25000, upSpare: 10000, trial: 15000, block: 120000 };
+const T = { slow: 22, awful: 40, fast: 17.6, spare: 11, window: 1500, windowFrames: 20, settle: 2000, start: 2500, up: 25000, upSpare: 10000, upSwitch: 0.4, trial: 15000, patience: 12000, block: 120000 };
 
 /**
  * Best guess for the preset of a machine.
@@ -40,10 +59,17 @@ export function guessPreset( m ) {
 
 export class AutoQuality {
 
-	/** @param {( preset: string, scale: number, info: object ) => void} apply called for every change */
-	constructor( apply ) {
+	/**
+	 * @param {( preset: string, scale: number, info: { from: string, why: string, off: string[] } ) => void} apply called for every change
+	 * @param {( preset: string ) => number} ratio pixel ratio a preset gets on this display
+	 */
+	constructor( apply, ratio = ( p ) => RATIO[ p ] ) {
 
 		this.apply = apply;
+		this.ratio = ratio;
+		/** Says whether a change of preset would be noticed now (it clears sparks, smoke and skid marks): it then waits, but not for ever. */
+		this.busy = () => false;
+		this._waited = 0;
 		this.enabled = false;
 		this.level = levelOf( 'medium' );
 		/** Every change: { t, from, to, ms, why }. */
@@ -56,6 +82,19 @@ export class AutoQuality {
 
 	get preset() { return LADDER[ this.level ][ 0 ]; }
 	get scale() { return LADDER[ this.level ][ 1 ]; }
+
+	/** What is switched off at this level. */
+	get off() { return LADDER[ this.level ].slice( 2 ); }
+
+	/** Expected cost of a level: work per pixel times pixels, plus the part that does not depend on them. */
+	cost( level ) {
+
+		const l = LADDER[ level ], r = l[ 1 ] * this.ratio( l[ 0 ] );
+		let pixel = PIXEL[ l[ 0 ] ];
+		for ( let i = 2; i < l.length; i ++ ) pixel -= PIXEL[ l[ 0 ] ] * SAVES[ l[ i ] ];
+		return pixel * ( r * r + 0.1 );
+
+	}
 
 	/** Sets the level without calling apply(). */
 	begin( preset ) { this.level = Math.max( 0, levelOf( preset ) ); this.restart(); }
@@ -101,8 +140,24 @@ export class AutoQuality {
 			if ( this.level === 0 ) { this._judge( mean ); return; }
 			if ( this._judge( mean ) ) return;
 
-			// a step up that did not hold
-			if ( this._raisedAt !== undefined && this.t - this._raisedAt < T.trial + T.settle ) {
+			const failed = this._raisedAt !== undefined && this.t - this._raisedAt < T.trial + T.settle; // a step up that did not hold
+			const preset = LADDER[ this.level ][ 0 ], cost = this.cost( this.level ), same = ( l ) => l >= 0 && LADDER[ l ][ 0 ] === preset;
+			let to = this.level - 1;
+			// Back to the level that was good before a failed step up. Fewer pixels do not help a busy CPU: go to the next preset at once;
+			// the same when it is far too slow
+			if ( cpuBound || awful ) while ( to > 0 && same( to ) ) to --;
+			else if ( ! failed ) while ( same( to - 1 ) && mean * this.cost( to ) / cost > slow ) to --; // not enough
+			if ( ! cpuBound && ! failed ) while ( to > 0 && this.cost( to ) >= cost ) to --; // no gain on this display
+			if ( this._later( to, span ) ) {
+
+				// what the preset itself can still give up is given up now
+				if ( cpuBound || ! same( this.level - 1 ) ) return;
+				to = this.level - 1;
+				while ( same( to - 1 ) ) to --;
+
+			}
+
+			if ( failed ) {
 
 				const k = this.level, f = ++ this._failed[ k ];
 				this._blocked[ k ] = f >= 3 ? Infinity : this.t + T.block * 4 ** ( f - 1 );
@@ -110,10 +165,7 @@ export class AutoQuality {
 			}
 
 			this._raisedAt = undefined;
-			let to = this.level - 1;
-			// less resolution does not help a busy CPU: go to the next preset at once; the same when it is far too slow
-			if ( cpuBound || awful ) while ( to > 0 && LADDER[ to ][ 0 ] === LADDER[ this.level ][ 0 ] ) to --;
-			this._chain ??= { level: this.level, mean };
+			this._chain ??= { level: this.level, mean, cpu: cpuBound };
 			this._go( to, mean, cpuBound ? 'cpu' : 'slow' );
 			return;
 
@@ -125,17 +177,19 @@ export class AutoQuality {
 		this._good += span;
 		const up = this.level + 1;
 		if ( up >= LADDER.length || this.t < this._blocked[ up ] ) return;
-		if ( this._good < ( mean < T.spare ? T.upSpare : T.up ) ) return;
+		if ( this._good < ( mean < T.spare ? T.upSpare : T.up ) * ( samePicture( up, this.level ) ? T.upSwitch : 1 ) || this._later( up, span ) ) return;
 		this._go( up, mean, 'headroom' );
 		this._raisedAt = this.t;
 
 	}
 
-	/** After two steps down (or at the bottom) without a gain the graphics are not the limit: restore and accept that speed. */
+	/** When a good part of the work is gone (or at the bottom) without a gain the graphics are not the limit: restore and accept that speed. */
 	_judge( mean ) {
 
 		const c = this._chain;
-		if ( ! c || ( c.level - this.level < 3 && this.level > 0 ) || c.level === this.level || mean < c.mean * 0.88 ) return false;
+		if ( ! c || c.level === this.level || mean < c.mean * 0.88 ) return false;
+		const tried = c.cpu ? PRESETS.indexOf( LADDER[ c.level ][ 0 ] ) - PRESETS.indexOf( this.preset ) >= 2 : this.cost( this.level ) < this.cost( c.level ) * 0.65;
+		if ( ! tried && this.level > 0 ) return false;
 		const awful = mean > T.awful; // far too slow: nothing to gain from more detail, whatever the reason is
 		if ( awful && this.level > 0 ) return false;
 		this._floor = mean;
@@ -146,13 +200,23 @@ export class AutoQuality {
 
 	}
 
+	/** A change of preset in the middle of a fight can wait. */
+	_later( to, span ) {
+
+		if ( LADDER[ to ][ 0 ] === this.preset || this._waited >= T.patience || ! this.busy() ) return false;
+		this._waited += span;
+		return true;
+
+	}
+
 	_go( to, mean, why ) {
 
 		const from = this.level;
 		this.level = to;
+		this._waited = 0;
 		this.log.push( { t: Math.round( this.t ), from, to, ms: Math.round( mean * 10 ) / 10, why } );
 		this.restart( T.settle );
-		this.apply( LADDER[ to ][ 0 ], LADDER[ to ][ 1 ], { from: LADDER[ from ][ 0 ], why } );
+		this.apply( LADDER[ to ][ 0 ], LADDER[ to ][ 1 ], { from: LADDER[ from ][ 0 ], why, off: this.off } );
 
 	}
 

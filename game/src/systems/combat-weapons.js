@@ -11,7 +11,7 @@ export const WEAPONS = {
 	smg: { id: 'smg', slot: 3, model: 'wpn_smg', damage: 13, rate: 11, clip: 30, reserve: 240, range: 55, spread: 0.035, reload: 1.6, auto: true, pellets: 1, kick: 0.007, bloom: 0.004, push: 0.35, falloff: 0.5, shake: 0.06, seat: true, box: [ 0.045, 0.16, 0.36 ] },
 	shotgun: { id: 'shotgun', slot: 4, model: 'wpn_shotgun', damage: 11, rate: 1.2, clip: 6, reserve: 36, range: 26, spread: 0.085, reload: 2.4, auto: false, pellets: 8, kick: 0.045, bloom: 0, push: 0.8, falloff: 0.3, shake: 0.3, box: [ 0.05, 0.13, 0.7 ] },
 	/** Gold thread beam of the Weavers; no model, never owned by the player. */
-	thread: { id: 'thread', slot: 0, damage: 22, rate: 0.7, clip: 0, reserve: 0, range: 36, spread: 0.01, reload: 0, auto: false, pellets: 1, push: 2.2, falloff: 0.8 }
+	thread: { id: 'thread', slot: 0, damage: 30, rate: 0.7, clip: 0, reserve: 0, range: 36, spread: 0.01, reload: 0, auto: false, pellets: 1, push: 2.2, falloff: 0.8 }
 };
 
 /** Order of the slots 1..4. */

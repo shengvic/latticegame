@@ -14,6 +14,7 @@ import { VehicleRenderer } from '../entities/vehicle-renderer.js';
 import { Player } from '../entities/player.js';
 import { CameraRig } from '../entities/camera.js';
 import { createSystems, SYSTEM_ORDER } from '../systems/index.js';
+import { rehearse } from '../systems/ambient-rehearsal.js';
 import { createI18n } from '../ui/i18n.js';
 
 /** Allowed state transitions of the game. */
@@ -105,12 +106,19 @@ export class Game {
 		this.player = new Player( this );
 		this.camera = new CameraRig( this );
 		for ( const name of SYSTEM_ORDER ) if ( name !== 'menus' ) this.systems[ name ].init();
-
 		// First draw compiles most pipelines behind the loading screen.
 		await progress( 0.8, 'load.shaders' );
 		this._menuView();
 		this.world.update( 0, this.view );
-		await this.render.warmUpAll();
+		await this.render.warmUpAll( ( v ) => this.events.emit( 'loading:progress', { value: 0.8 + v * 0.2, label: this.i18n.t( 'load.shaders' ) } ), () => {
+
+			const { state } = this.rng; // how many steps it plays depends on the machine
+			this.rehearsal = rehearse( this ); // the first seconds of a game should not be the ones in which its code gets compiled
+			this.rng.state = state;
+			this._menuView();
+			this.world.update( 0, this.view );
+
+		} );
 		await progress( 1, 'load.ready' );
 		this.setState( 'menu' );
 		this._last = performance.now();
@@ -211,10 +219,11 @@ export class Game {
 		this.render.resolutionScale = 1;
 		if ( name === 'auto' ) auto.begin( this.qualityName );
 		this.applyQuality( name === 'auto' ? this.qualityName : name );
+		this.render.switchOff();
 
 	}
 
-	/** Applies what can change at runtime; MSAA and light counts need a reload. Does not touch the setting. */
+	/** While playing the picture follows when its shaders are ready, see variableUpdate(). Does not touch the setting. */
 	applyQuality( name ) {
 
 		this.qualityName = name; this.quality = QUALITY[ name ];
@@ -283,9 +292,21 @@ export class Game {
 
 	/**
 	 * Per rendered frame: interpolation, camera, visuals, systems.
+	 * After a change of quality the old picture stays until the new one is ready (core/render.js). As long as it does, the frame is put
+	 * together with the preset on the screen; everywhere else `quality` is what was chosen.
 	 * @param dt scaled game seconds (0 while paused), rawDt real seconds
 	 */
 	variableUpdate( dt, rawDt = dt ) {
+
+		const { render, quality, qualityName } = this;
+		render.takeOver();
+		if ( render.shown === null || render.shown === quality ) { this._updateFrame( dt, rawDt ); return; }
+		this.quality = render.shown; this.qualityName = render.shownName;
+		try { this._updateFrame( dt, rawDt ); } finally { this.quality = quality; this.qualityName = qualityName; }
+
+	}
+
+	_updateFrame( dt, rawDt ) {
 
 		const { entities, player, render, systems } = this;
 		const { vehicles, characters } = entities;
@@ -300,9 +321,10 @@ export class Game {
 
 		} else if ( this.state === 'menu' && ! this.manual ) this._menuView( rawDt );
 
+		this.visuals.begin();
 		for ( let i = 0; i < characters.length; i ++ ) characters[ i ].updateVisual( dt, render.camera, this.quality.characterDistance );
 		this._headlight();
-		this.world.update( dt, this.view );
+		this.world.update( dt, this.view, rawDt );
 		this.vehicleRenderer.update( vehicles, render.camera );
 		for ( let i = 0; i < SYSTEM_ORDER.length; i ++ ) systems[ SYSTEM_ORDER[ i ] ].update( dt, rawDt );
 
@@ -317,7 +339,7 @@ export class Game {
 		l.position.set( r.x + s * z, r.y + head.y + 0.25, r.z + c * z );
 		l.target.position.set( r.x + s * ( z + 14 ), r.y + 0.1, r.z + c * ( z + 14 ) );
 		l.target.updateMatrixWorld();
-		l.intensity = 300 * this.world.env.night;
+		l.intensity = 2.2 * this.world.env.night;
 
 	}
 

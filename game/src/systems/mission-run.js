@@ -1,3 +1,8 @@
+/** Rounds in reserve the player has at least when a hard mission or a new try begins. */
+export const KIT = { pistol: 48, smg: 90, shotgun: 12 };
+/** While a mission holds the trace and every gun is empty: seconds until the friends send rounds, and the least time between two deliveries. */
+const RESUPPLY = 2.5, RESUPPLY_AGAIN = 20;
+
 /**
  * One running mission or job: walks through a list of steps and owns everything that was created on the way. Whatever is
  * made through the methods below disappears in cleanup(), however the mission ends.
@@ -17,6 +22,8 @@ export class MissionRun {
 		this.places = host.places;
 		/** Free storage of the mission script. */
 		this.data = {};
+		/** What checkpoint() stored when the last attempt got this far, or null for a run from the start. */
+		this.resume = null;
 		/** What the HUD reads: game.systems.missions.active. */
 		this.view = { id: def.id, kind: def.kind, title: '', objective: '', target: null, timeLeft: null };
 		this._target = { x: 0, z: 0 };
@@ -25,7 +32,7 @@ export class MissionRun {
 		this.time = null; this.onTimeout = null;
 		this.ended = false; this.index = - 1; this.elapsed = 0;
 		this._entities = []; this._points = []; this._pickups = []; this._markers = new Set(); this._offs = []; this._undo = [];
-		this.trace = 0;
+		this.trace = 0; this._dryT = 0; this._supplyT = 0;
 		this.paid = 0;
 		this.steps = [];
 
@@ -50,6 +57,18 @@ export class MissionRun {
 
 	}
 
+	/**
+	 * Remembers how far the mission got: a failed one starts again from here with `resume` set to `state`.
+	 * `at`: { x, z, heading? } where the player is put when they try again at once.
+	 */
+	checkpoint( state, at ) { this.host.remember( this, state, at ); }
+
+	/** Things to pick up around a place: kinds of pickups.js. They stay for the usual minute. */
+	supplies( x, z, kinds ) { kinds.forEach( ( kind, i ) => { const a = i / kinds.length * Math.PI * 2; this.game.systems.pickups.spawn( kind, x + Math.sin( a ) * 1.8, z + Math.cos( a ) * 1.8 ); } ); }
+
+	/** Nobody is sent into a fight with empty guns: brings the reserves of the owned ones up to a fair minimum. */
+	rearm() { const { combat } = this.game.systems; for ( const id of combat.owned ) if ( KIT[ id ] ) combat.refill?.( id, KIT[ id ] ); }
+
 	fail( reason ) { if ( ! this.ended ) this.host.finish( this, false, reason ); }
 
 	update( dt ) {
@@ -62,6 +81,11 @@ export class MissionRun {
 			this.view.timeLeft = this.time;
 
 		}
+
+		// the guards never stop coming here: without this, empty guns mean a sure arrest
+		this._supplyT -= dt;
+		this._dryT = this.trace > 0 && this.game.systems.combat.dry ? this._dryT + dt : 0;
+		if ( this._dryT > RESUPPLY && this._supplyT <= 0 ) { this._supplyT = RESUPPLY_AGAIN; this.rearm(); this.toast( 'ms.ammo', undefined, 'good', 3 ); }
 
 		if ( this.step.update?.( this, dt ) === true ) this.next();
 

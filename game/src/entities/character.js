@@ -5,6 +5,8 @@ import { CLIP_SPEED } from './char-clips.js';
 
 const _v = new Vector3(), _q = new Quaternion();
 
+class Place { constructor() { this.x = this.y = this.z = this.heading = NaN; } }
+
 /**
  * Anything that walks. Movement is requested with setMove(); physics moves the circle; animations follow by themselves.
  * Controllers (player, pedestrian AI, guards) set `controller = { think(character, dt) }` or call the methods directly.
@@ -22,12 +24,22 @@ export class Character {
 		/** Free tag for AI / combat: 'player' | 'civilian' | 'guard' | 'weaver' | 'contact' ... */
 		this.faction = opts.faction ?? ( kind === 'char_player' ? 'player' : kind === 'char_guard' ? 'guard' : kind === 'char_weaver' ? 'weaver' : 'civilian' );
 
+		// numbers that may hold a fraction start as one, see Vehicle
+		this.x = this.y = this.z = this.heading = this.vx = this.vy = this.vz = this.pushX = this.pushZ = this.radius = this._air = this.support = this.clear = this.clearX = this.clearZ = NaN;
+		this.hitCooldown = this.health = this.armor = this.deadTime = this._turn = this.aimPitch = this._tilt = this.moveSpeed = this.landed = this.airControl = this._step = this.derezAmount = this._lodTime = this.height = this._floor = NaN;
+		this._look = 0;
 		this.x = x; this.y = 0; this.z = z; this.heading = heading;
 		this.vx = 0; this.vy = 0; this.vz = 0;
 		/** Decaying shove from hits and vehicles. */
 		this.pushX = 0; this.pushZ = 0;
 		this.radius = PLAYER.radius;
 		this.grounded = true;
+		/** Seconds since the feet left the ground; 1 after a jump. */
+		this._air = 0;
+		/** Top of the crate, bench ... underfoot, set by physics for the player, who can jump onto low things. */
+		this.support = 0;
+		/** Kept by physics: metres of free ground around, see Physics. */
+		this.clear = 0; this.clearVersion = - 1; this.clearX = x; this.clearZ = z;
 		this.noCollide = false;
 		this.hitCooldown = 0;
 
@@ -45,13 +57,23 @@ export class Character {
 		/** @type {{ think(character: Character, dt: number): void } | null} */
 		this.controller = null;
 
-		this._wish = { x: 0, z: 0, speed: 0 };
-		this._face = null;
+		this._wish = { x: NaN, z: NaN, speed: NaN };
+		this._wish.x = this._wish.z = this._wish.speed = 0;
+		/** Heading to keep, when `_facing`. */
+		this._facing = false; this._turn = 0;
+		/** The driver of the ambient traffic whose crew this is; true for people of a mission's guard. */
+		this.ambientDriver = null; this.missionGuard = false;
+		/** Who looks after this one: 'ped' | 'traffic' | 'enforcer' | a mission. */
+		this.owner = undefined;
 		this.aiming = false;
 		/** Vertical aim, radians, + = up; tilts the chest. */
 		this.aimPitch = 0;
 		this._tilt = 0;
 		this.moveSpeed = 0;
+		/** Feet at rest on the ground. */
+		this._level = false;
+		/** Fall speed of the last touchdown, m/s; the camera reads and clears it. */
+		this.landed = 0;
 		this.airControl = 1;
 		this._step = 0;
 		this.derezAmount = 0;
@@ -61,9 +83,9 @@ export class Character {
 		this.height = PLAYER.height * this.visual.scale;
 		this.visual.root.scale.setScalar( this.visual.scale );
 		game.render.scene.add( this.visual.root );
-		this._prev = { x, y: 0, z, heading }; this._now = { x, y: 0, z, heading };
+		this._prev = new Place(); this._now = new Place();
 		/** Interpolated feet position used for drawing. */
-		this.render = { x, y: 0, z, heading };
+		this.render = new Place();
 		this._lodTime = 0;
 		this.visual.animator.setBase( 'idle', 1, 0 );
 		this.teleport( x, z, heading );
@@ -75,9 +97,11 @@ export class Character {
 	teleport( x, z, heading = this.heading ) {
 
 		this.x = x; this.z = z; this.heading = heading;
-		this.vx = this.vy = this.vz = this.pushX = this.pushZ = 0;
-		this.y = this.game.world.city.groundHeight( x, z );
-		for ( const s of [ this._prev, this._now, this.render ] ) Object.assign( s, { x, y: this.y, z, heading } );
+		this.vx = this.vy = this.vz = this.pushX = this.pushZ = this.support = this.clear = 0;
+		this.grounded = true;
+		this.y = this._floor = this.game.world.city.groundHeight( x, z );
+		const p = this._prev, n = this._now, r = this.render;
+		p.x = n.x = r.x = x; p.y = n.y = r.y = this.y; p.z = n.z = r.z = z; p.heading = n.heading = r.heading = heading;
 		this._syncRoot();
 
 	}
@@ -87,7 +111,7 @@ export class Character {
 	/** Desired walking direction (need not be normalised) and speed in m/s. Zero speed stops. */
 	setMove( dx, dz, speed ) {
 
-		const l = Math.hypot( dx, dz );
+		const l = Math.sqrt( dx * dx + dz * dz );
 		const w = this._wish;
 		if ( l < 1e-4 || speed <= 0 ) { w.x = w.z = w.speed = 0; return; }
 		w.x = dx / l; w.z = dz / l; w.speed = speed;
@@ -97,12 +121,19 @@ export class Character {
 	stop() { this._wish.speed = 0; this._wish.x = this._wish.z = 0; }
 
 	/** Keep looking along `heading` while moving (strafe). Null: turn into the walking direction. */
-	face( heading ) { this._face = heading; }
+	face( heading ) { this._facing = heading !== null; if ( this._facing ) this._turn = heading; }
 
 	/** Raises the weapon arm on the upper body. */
 	setAim( on, pitch = 0 ) { this.aimPitch = pitch; if ( on !== this.aiming ) { this.aiming = on; this.animator.setUpper( on ? 'aim' : null ); } }
 
-	jump() { if ( this.grounded && ! this.dead && ! this.vehicle ) { this.vy = PLAYER.jumpSpeed; this.grounded = false; } }
+	/** Off the ground; for a moment also after stepping off an edge. Returns true when it did. */
+	jump() {
+
+		if ( ! ( this.grounded || this._air < 0.13 ) || this.dead || this.vehicle ) return false;
+		this.vy = PLAYER.jumpSpeed; this.grounded = false; this._air = 1;
+		return true;
+
+	}
 
 	/** Plays punch / shoot / hit ... on top of whatever runs. See Animator.oneShot. */
 	playOneShot( name, opts ) { if ( ! this.dead ) this.animator.oneShot( name, opts ); }
@@ -224,9 +255,9 @@ export class Character {
 
 		const w = this._wish, tx = w.x * w.speed, tz = w.z * w.speed;
 		const rate = ( w.speed > 0 ? PLAYER.accel : PLAYER.decel ) * ( this.grounded ? 1 : PLAYER.airControl ) * dt;
-		const dx = tx - this.vx, dz = tz - this.vz, d = Math.hypot( dx, dz );
+		const dx = tx - this.vx, dz = tz - this.vz, d = Math.sqrt( dx * dx + dz * dz );
 		if ( d <= rate ) { this.vx = tx; this.vz = tz; } else { this.vx += dx / d * rate; this.vz += dz / d * rate; }
-		if ( this._face !== null ) this.heading = dampAngle( this.heading, this._face, 18, dt );
+		if ( this._facing ) this.heading = dampAngle( this.heading, this._turn, 18, dt );
 		else if ( w.speed > 0 ) this.heading = dampAngle( this.heading, Math.atan2( w.x, w.z ), PLAYER.turnRate, dt );
 
 	}
@@ -236,19 +267,27 @@ export class Character {
 
 		const p = this._prev, n = this._now;
 		p.x = n.x; p.y = n.y; p.z = n.z; p.heading = n.heading;
+		// somebody who stands (most of the street does at any time) needs nothing else
+		if ( this.grounded && this._level && this.moveSpeed < 0.01 && this.x === n.x && this.z === n.z && this.support === 0 && ! this.vehicle ) { n.heading = this.heading; if ( ! this.dead ) this.animator.setBase( 'idle' ); return; }
 		if ( ! this.vehicle ) {
 
-			const ground = this.game.world.city.groundHeight( this.x, this.z );
+			// somebody else's kerb is looked for in every fourth step
+			if ( ( ++ this._look & 3 ) === 0 || ! this.grounded || this === this.game.player.character ) this._floor = this.game.world.city.groundHeight( this.x, this.z );
+			const ground = Math.max( this._floor, this.support );
+			if ( this.grounded && this.y - ground > 0.3 ) { this.grounded = false; this.vy = 0; this._air = 0; } // over an edge
 			if ( ! this.grounded ) {
 
+				this._air += dt;
+
 				this.vy -= PLAYER.gravity * dt; this.y += this.vy * dt;
-				if ( this.y <= ground && this.vy < 0 ) { this.y = ground; this.vy = 0; this.grounded = true; }
+				if ( this.y <= ground && this.vy < 0 ) { this.landed = - this.vy; this.y = ground; this.vy = 0; this.grounded = true; this._air = 0; }
 
 			} else this.y = damp( this.y, ground, 18, dt );
 
 			// measured displacement, so walking against a wall does not play the run cycle
-			const real = Math.hypot( this.x - n.x, this.z - n.z ) / dt;
-			this.moveSpeed = damp( this.moveSpeed, Math.min( real, Math.hypot( this.vx, this.vz ) + 0.2 ), 14, dt );
+			const ax = this.x - n.x, az = this.z - n.z, real = Math.sqrt( ax * ax + az * az ) / dt;
+			this.moveSpeed = damp( this.moveSpeed, Math.min( real, Math.sqrt( this.vx * this.vx + this.vz * this.vz ) + 0.2 ), 14, dt );
+			this._level = Math.abs( this.y - ground ) < 0.002;
 			if ( ! this.dead ) this._locomotion( dt );
 
 		}
@@ -265,7 +304,7 @@ export class Character {
 		else {
 
 			// walking backwards while strafing plays the cycle in reverse
-			const back = this._face !== null && this.vx * Math.sin( this.heading ) + this.vz * Math.cos( this.heading ) < - 0.2 ? - 1 : 1;
+			const back = this._facing && this.vx * Math.sin( this.heading ) + this.vz * Math.cos( this.heading ) < - 0.2 ? - 1 : 1;
 			if ( s < 2.7 ) a.setBase( 'walk', back * clamp( s / CLIP_SPEED.walk, 0.6, 1.8 ) );
 			else a.setBase( 'run', back * clamp( s / CLIP_SPEED.run, 0.72, 1.55 ) );
 			this._step += s * dt;
@@ -298,7 +337,7 @@ export class Character {
 		if ( hidden ) return;
 		const seen = this.game.visuals.refine( this, r );
 		const every = d2 > 70 * 70 || ( ! seen && this !== this.game.player.character ) ? 0.1 : d2 < 30 * 30 ? 0 : 0.045;
-		if ( this._lodTime >= every ) { this._undoAimPose(); this.animator.update( this._lodTime ); this._lodTime = 0; this._aimPose(); }
+		if ( this._lodTime >= every ) { this._undoAimPose(); this.animator.update( every === 0 ? dt : this._lodTime ); this._lodTime = 0; this._aimPose(); }
 		this._syncRoot();
 
 	}
@@ -327,9 +366,11 @@ export class Character {
 		const root = this.visual.root;
 		if ( ! this.vehicle ) {
 
-			const r = this.render;
-			root.position.set( r.x, r.y, r.z );
-			root.rotation.set( 0, r.heading, 0 );
+			// private fields on purpose: numbers handed to the setters end up on the heap, for every body in every frame
+			const r = this.render, p = root.position, e = root.rotation, q = root.quaternion, h = r.heading * 0.5;
+			p.x = r.x; p.y = r.y; p.z = r.z;
+			e._x = e._z = 0; e._y = r.heading;
+			q._x = q._z = 0; q._y = Math.sin( h ); q._w = Math.cos( h );
 			return;
 
 		}

@@ -2,7 +2,7 @@ import { Vector3, InstancedBufferGeometry, InstancedInterleavedBuffer, Interleav
 import { Fn, attribute, uv, uniform, vec3, vec4, float, max, mix, smoothstep, step, select, cross, normalize, texture, abs, cameraPosition, varyingProperty } from 'three/tsl';
 import { U } from '../world/tsl/common.js';
 import { calmFlashes } from './flash-guard.js';
-import { FX, InstanceRing, CELL, createInstancedMesh, createFxMaterial, fogAt, fxOutput, lampLight, getAtlas, atlasUV, rng, rand, srand } from './fx-core.js';
+import { FX, InstanceRing, CELL, createInstancedMesh, showInstances, createFxMaterial, fogAt, fxOutput, lampLight, blastLight, getAtlas, atlasUV, rng, rand, srand } from './fx-core.js';
 
 /** Streaks, share in the near layer, ground splashes per second. */
 const RAIN = { low: { drops: 1350, splashes: 110 }, medium: { drops: 2200, splashes: 320 }, high: { drops: 5200, splashes: 620 }, ultra: { drops: 6500, splashes: 900 } };
@@ -37,7 +37,7 @@ export function createWeather( game ) {
 		g.setAttribute( 'uv', new BufferAttribute( new Float32Array( [ 0, 0, 1, 0, 1, 1, 0, 1 ] ), 2 ) );
 		g.setIndex( [ 0, 1, 2, 0, 2, 3 ] );
 		g.setAttribute( 'rSeed', new InterleavedBufferAttribute( new InstancedInterleavedBuffer( seeds, 4 ), 4, 0 ) );
-		g.instanceCount = MAX_DROPS;
+		g.instanceCount = 1;
 		const mesh = new Mesh( g, createRainMaterial( offset, boxes, fall, amount ) );
 		mesh.name = 'fx_rain'; mesh.frustumCulled = false; mesh.renderOrder = 6; mesh.matrixAutoUpdate = false;
 		return mesh;
@@ -133,7 +133,10 @@ export function createWeather( game ) {
 			const cfg = RAIN[ game.qualityName ] ?? RAIN.high, warm = game.systems.effects.warming;
 			const rain = w.rain;
 			amount.value = rain;
-			drops.geometry.instanceCount = warm ? MAX_DROPS : Math.round( cfg.drops * Math.min( 1, rain * 1.4 ) );
+			showInstances( drops, Math.round( cfg.drops * Math.min( 1, rain * 1.4 ) ) || ( warm ? 1 : 0 ) );
+
+			// dry: nothing to move
+			if ( rain <= 0.001 && ! warm ) { cam.ready = false; lightning( dt, 0 ); if ( ripples.visible ) { ring.flush(); ring.show( ripples, false ); } return; }
 
 			// apparent direction: rain falls slanted towards a moving camera
 			if ( rawDt > 0 ) {
@@ -145,18 +148,20 @@ export function createWeather( game ) {
 
 			}
 
+			// simulated time is slow already in Overclock; on top of that the drops all but stop and hang in the air
+			const hang = 1 - 0.86 * U.stretch.value, step = dt * hang;
 			const wx = FX.wind.value.x * 2.4, wz = FX.wind.value.y * 2.4;
-			fall.value.set( wx - cam.vx * 0.5, - FALL - cam.vy * 0.3, wz - cam.vz * 0.5 );
+			fall.value.set( wx - cam.vx * 0.5 * hang, - FALL - cam.vy * 0.3 * hang, wz - cam.vz * 0.5 * hang );
 			for ( let i = 0; i < 2; i ++ ) {
 
 				const o = offset[ i ].value, b = boxes[ i ], sp = i === 0 ? 1 : 0.9;
-				o.x = ( o.x + wx * dt * sp ) % b[ 0 ]; o.y = ( o.y - FALL * dt * sp ) % b[ 1 ]; o.z = ( o.z + wz * dt * sp ) % b[ 2 ];
+				o.x = ( o.x + wx * step * sp ) % b[ 0 ]; o.y = ( o.y - FALL * step * sp ) % b[ 1 ]; o.z = ( o.z + wz * step * sp ) % b[ 2 ];
 
 			}
 
 			if ( dt > 0 && rain > 0.05 ) {
 
-				splash( dt, rain, cfg );
+				splash( step, rain, cfg );
 				if ( game.qualityName !== 'low' && ( mistAcc += dt * rain * 1.6 ) > 1 && p.y < 40 ) {
 
 					mistAcc = 0;
@@ -197,15 +202,17 @@ function createRainMaterial( offset, boxes, fall, amount ) {
 		const p = cameraPosition.add( rel ).toVar();
 		const dist = max( rel.length(), 0.01 ).toVar();
 		const dir = normalize( fall );
-		const len = mix( float( 0.34 ), float( 0.75 ), far ).mul( rnd.mul( 0.5 ).add( 0.75 ) ).mul( fall.length().mul( 0.06 ).add( 0.4 ).min( 2.2 ) );
+		// a drop that hangs is a bead of light, not a streak
+		const still = U.stretch.toVar();
+		const len = mix( mix( float( 0.42 ), float( 0.95 ), far ).mul( rnd.mul( 0.6 ).add( 0.7 ) ).mul( fall.length().mul( 0.06 ).add( 0.4 ).min( 2.4 ) ), mix( float( 0.045 ), float( 0.13 ), far ), still );
 		const side = normalize( cross( dir, rel ).add( vec3( 0.00001, 0, 0 ) ) );
-		const w = max( float( 0.0045 ), dist.mul( 0.00135 ) );
+		const w = max( mix( float( 0.0045 ), float( 0.0075 ), still ), dist.mul( mix( float( 0.00135 ), float( 0.0015 ), still ) ) );
 		const world = p.add( side.mul( uv().x.sub( 0.5 ).mul( w ).mul( 2 ) ) ).sub( dir.mul( uv().y.mul( len ) ) ).toVar();
 		// thin out at the borders of the box and right at the lens
-		const edge = smoothstep( 0.5, 0.36, max( abs( rel.x ).div( box.x ), abs( rel.z ).div( box.z ) ) ).mul( smoothstep( 0.6, 1.8, dist ) );
+		const edge = smoothstep( 0.5, 0.36, max( abs( rel.x ).div( box.x ), abs( rel.z ).div( box.z ) ) ).mul( smoothstep( 1.1, 3.2, dist ) );
 		// lamps and neon light the drops around them
-		vCol.assign( FX.ambient.mul( 0.75 ).add( vec3( 0.1, 0.12, 0.14 ) ).add( lampLight( p ).mul( 1.6 ) ) );
-		vA.assign( vec4( uv(), edge.mul( mix( float( 0.42 ), float( 0.55 ), far ) ).mul( rnd.mul( 0.6 ).add( 0.55 ) ).mul( smoothstep( 0, 0.5, amount ) ), 0 ) );
+		vCol.assign( FX.ambient.mul( 0.75 ).add( vec3( 0.1, 0.12, 0.14 ) ).add( lampLight( p ).mul( 1.9 ) ).add( blastLight( p ).mul( 0.5 ) ).mul( still.mul( 0.5 ).add( 1 ) ) );
+		vA.assign( vec4( uv(), edge.mul( mix( float( 0.5 ), float( 0.6 ), far ) ).mul( rnd.mul( 0.6 ).add( 0.55 ) ).mul( smoothstep( 0, 0.5, amount ) ), 0 ) );
 		vFog.assign( fogAt( p ) );
 		return world;
 

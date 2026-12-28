@@ -215,17 +215,21 @@ export const STORY = [
 
 			const { game, places, data } = m, vans = data.vans = [];
 			let aim = 0, alive = 4;
+			/** Bays of the vans that still stand when the mission goes on from a checkpoint. */
+			const left = m.resume?.spots ?? null;
+			if ( left ) alive = left.length;
 
 			const place = () => {
 
-				const spots = [];
+				const spots = left ? [ ...left ] : [];
 				// a loop around the tower, one van in each direction
-				for ( let k = 0; k < 4; k ++ ) { const a = Math.PI / 4 + k * Math.PI / 2; spots.push( places.bay( Math.sin( a ) * 175, Math.cos( a ) * 175, { max: 170, filter: ( p ) => p.district === 'downtown', avoid: spots, gap: 110 } ) ); }
+				if ( ! left ) for ( let k = 0; k < 4; k ++ ) { const a = Math.PI / 4 + k * Math.PI / 2; spots.push( places.bay( Math.sin( a ) * 175, Math.cos( a ) * 175, { max: 170, filter: ( p ) => p.district === 'downtown', avoid: spots, gap: 110 } ) ); }
 				for ( const s of spots ) {
 
 					const v = m.vehicle( 'veh_van', s, { color: 0x2c2440 } );
 					v.locked = true;
 					v.group.add( relayMast() );
+					v.bay = s;
 					vans.push( v );
 					let planted = false, fuse = 0;
 					v.fuse = ( dt ) => { if ( fuse > 0 && ( fuse -= dt ) <= 0 && ! v.destroyed ) v.damage( 1e5, game.player.character, 'explosion' ); };
@@ -242,27 +246,37 @@ export const STORY = [
 				{
 					text: 'm4.go',
 					enter() { place(); const v = nearest(); m.target( v.x, v.z, { kind: 'arrow', y: 3.6, radius: 2.5 } ); m.say( 'moc', 'm4.a1' ); m.say( 'moc', 'm4.a2' ); },
-					update( _, dt ) { if ( ( aim -= dt ) <= 0 ) { aim = 0.5; const v = nearest(); if ( v ) m.moveTarget( v.x, v.z ); } return near( game.player, m.view.target, 50 ) || count() < 4; },
+					update( _, dt ) { if ( ( aim -= dt ) <= 0 ) { aim = 0.5; const v = nearest(); if ( v ) m.moveTarget( v.x, v.z ); } return near( game.player, m.view.target, 50 ) || count() < vans.length; },
 					skip() { const v = nearest(); warp( m, v.x, v.z ); }
 				},
 				{
-					text: 'm4.burn', vars: { n: 0 },
+					text: 'm4.burn', vars: () => ( { n: 4 - alive } ),
 					enter() {
 
 						data.hot = true;
 						let metres = 0, a = game.player;
 						for ( const v of vans ) { metres += places.routeLength( a.x, a.z, v.x, v.z ); a = v; }
-						m.timer( Math.max( 300, timeFor( metres, 4 ) ) );
-						m.holdTrace( 2 );
+						m.timer( Math.max( 60 + 60 * vans.length, timeFor( metres, vans.length ) ) );
+						m.rearm(); m.holdTrace( 2 );
 						m.say( 'moc', 'm4.b1' );
 						m.target( vans[ 0 ].x, vans[ 0 ].z, { kind: 'arrow', y: 3.6, radius: 2.5, color: '#ff5a4d' } );
 
 					},
 					update( _, dt ) {
 
-						for ( let i = 0; i < 4; i ++ ) vans[ i ].fuse( dt );
+						for ( let i = 0; i < vans.length; i ++ ) vans[ i ].fuse( dt );
 						const n = count();
-						if ( n !== alive ) { alive = n; aim = 0; if ( n > 0 ) m.objective( 'm4.burn', { n: 4 - n } ); }
+						if ( n !== alive ) {
+
+							alive = n; aim = 0;
+							const at = places.pavement( game.player ) ?? game.player, spots = [];
+							for ( const v of vans ) if ( ! v.destroyed && ! v.removed ) spots.push( v.bay );
+							if ( n > 0 ) { m.objective( 'm4.burn', { n: 4 - n } ); m.checkpoint( { spots }, at ); }
+							// what the van carried for its crew
+							m.rearm(); m.supplies( at.x, at.z, n % 2 ? [ 'ammo', 'health' ] : [ 'ammo', 'armor' ] );
+
+						}
+
 						if ( n > 0 && ( aim -= dt ) <= 0 ) { aim = 0.5; const v = nearest(); m.moveTarget( v.x, v.z ); }
 						return n === 0;
 
@@ -271,7 +285,7 @@ export const STORY = [
 
 						m.stopTimer(); m.holdTrace( 0 );
 						// the Loom has just lost an eye: the chase starts from level 1, not from the full alarm
-						if ( game.systems.trace.level > 1 ) game.systems.trace.setLevel( 1 );
+						game.systems.trace.settle( 1, 4 );
 						m.say( 'moc', 'm4.c1' );
 
 					},
@@ -367,7 +381,7 @@ export const STORY = [
 		steps( m ) {
 
 			const { game, places, data } = m, { city } = game.world, { x, z } = m.origin, tower = city.landmarks.coreTower;
-			const spots = data.terminals = [];
+			const spots = data.terminals = [], opened = m.resume?.done ?? 0;
 			for ( let k = 0; k < 3; k ++ ) {
 
 				// around the foot of the tower, between the planters
@@ -376,6 +390,21 @@ export const STORY = [
 				spots.push( p );
 
 			}
+
+			/** Where a new try starts: a short run from the terminal that is next, on the side its crew does not come from. */
+			const back = ( n ) => {
+
+				const p = spots[ n - 1 ];
+				for ( let k = 0; k < 24; k ++ ) {
+
+					const a = p.heading + ( n % 2 ? - 1 : 1 ) * ( 1.15 + ( k % 4 ) * 0.12 ), r = tower.radius + 17 + ( k >> 2 ) * 2, x = tower.x + Math.sin( a ) * r, z = tower.z + Math.cos( a ) * r;
+					if ( places.free( x, z, 1 ) ) return { x, z, heading: Math.atan2( p.x - x, p.z - z ) };
+
+				}
+
+				return { x: tower.x + 34, z: tower.z + 34, heading: Math.PI * 1.25 };
+
+			};
 
 			/** Two patrol cars nose to nose on each of the last streets before the plaza. */
 			const blockRoads = () => {
@@ -406,19 +435,25 @@ export const STORY = [
 			const terminal = ( n ) => {
 
 				const p = spots[ n - 1 ];
-				let done = false;
+				let done = false, crew = null;
 				return {
 					text: 'm6.term', vars: { n: n - 1 },
 					enter() {
 
 						m.target( p.x, p.z, { radius: 1.8 } );
 						const a = p.heading + ( n % 2 ? 0.5 : - 0.5 );
-						m.guards( tower.x + Math.sin( a ) * 42, tower.z + Math.cos( a ) * 42, n + 1, { weapon: n > 1 ? 'smg' : 'pistol' } );
-						m.point( { x: p.x + Math.sin( p.heading ) * 0.9, z: p.z + Math.cos( p.heading ) * 0.9, radius: 2.1, hold: 4, enabled: () => ! done && m.step === this, text: () => game.i18n.t( 'm6.hold' ), onInteract: () => { done = true; } } );
+						crew = m.guards( tower.x + Math.sin( a ) * 42, tower.z + Math.cos( a ) * 42, n + 1, { weapon: n > 1 ? 'smg' : 'pistol' } );
+						m.point( { x: p.x + Math.sin( p.heading ) * 0.9, z: p.z + Math.cos( p.heading ) * 0.9, radius: 2.8 /* the whole marked circle */, hold: 4, keep: true, enabled: () => ! done && m.step === this, text: () => game.i18n.t( 'm6.hold' ), onInteract: () => { done = true; } } );
 
 					},
-					update: () => done,
-					exit() { data.screens[ n - 1 ].visible = false; game.systems.effects.glitchBurst?.( p.x, 1.2, p.z, 0.8 ); game.events.emit( 'sfx', { id: 'sfx_glitch', x: p.x, y: 1, z: p.z } ); if ( n < 3 ) m.say( 'moc', n === 1 ? 'm6.b2' : 'm6.b3' ); },
+					update() {
+
+						// the pursuit never ends, but a terminal has one crew: whoever beats it has the plaza to themselves for a while
+						if ( crew !== null && crew.length > 0 && crew.every( isDown ) ) { crew = null; game.systems.enforcers.unravel?.( 16 ); m.toast( 'm6.clear', undefined, 'good', 4 ); }
+						return done;
+
+					},
+					exit() { data.screens[ n - 1 ].visible = false; game.systems.effects.glitchBurst?.( p.x, 1.2, p.z, 0.8 ); game.events.emit( 'sfx', { id: 'sfx_glitch', x: p.x, y: 1, z: p.z } ); if ( n < 3 ) { m.say( 'moc', n === 1 ? 'm6.b2' : 'm6.b3' ); m.checkpoint( { done: n }, back( n + 1 ) ); m.rearm(); game.systems.enforcers.unravel?.( 9 ); m.supplies( p.x + Math.sin( p.heading ) * 2.4, p.z + Math.cos( p.heading ) * 2.4, [ 'health', 'ammo', 'armor' ] ); } },
 					skip() { warp( m, p.x + Math.sin( p.heading ) * 1.4, p.z + Math.cos( p.heading ) * 1.4 ); }
 				};
 
@@ -432,6 +467,7 @@ export const STORY = [
 						data.screens = spots.map( ( p ) => {
 
 							const { root, screen } = terminalModel();
+							screen.visible = spots.indexOf( p ) >= opened;
 							root.position.set( p.x, city.groundHeight( p.x, p.z ), p.z ); root.rotation.y = p.heading;
 							game.render.scene.add( root );
 							const col = game.physics.statics.addCircle( 'solid', p.x, p.z, 0.42, 0, 1.5 );
@@ -439,8 +475,10 @@ export const STORY = [
 							return screen;
 
 						} );
-						blockRoads();
-						m.holdTrace( 3 );
+						if ( ! m.resume ) { blockRoads(); if ( ! game.player.vehicle ) m.ride( 'car', 'veh_hatch', m.origin, 60 ); }
+						m.rearm(); m.holdTrace( 2 );
+						// a new try begins with a quiet moment and full pockets
+						if ( m.resume ) { game.systems.enforcers.unravel?.( 14 ); m.supplies( game.player.x, game.player.z, [ 'health', 'armor', 'ammo' ] ); }
 						m.target( tower.x + 34, tower.z + 34, { radius: 6 } );
 						m.say( 'moc', 'm6.a1' ); m.say( 'moc', 'm6.a2' );
 
@@ -448,14 +486,17 @@ export const STORY = [
 					update() {
 
 						const p = game.player;
+						// a kilometre through the whole alarm: an ordinary car would burn out half way
+						if ( p.vehicle && p.vehicle !== data.car ) { data.car = p.vehicle; if ( ! p.vehicle.destroyed ) p.vehicle.health = Math.max( p.vehicle.health, p.vehicle.def.health * 2.5 ); }
 						for ( let i = 0; i < data.blocks.length; i ++ ) { const b = data.blocks[ i ]; if ( ! b.manned && near( p, b, 90 ) ) { b.manned = true; m.guards( b.x, b.z, 2, { weapon: 'pistol' } ); } }
-						return near( p, tower, 52 );
+						// behind the last road block, not at the foot of the tower: the drive is done once, whatever happens on the plaza
+						return near( p, tower, 105 );
 
 					},
-					exit() { m.say( 'moc', 'm6.b1' ); },
+					exit() { if ( m.resume ) return; m.say( 'moc', 'm6.b1' ); m.checkpoint( { done: 0 }, back( 1 ) ); game.systems.enforcers.unravel?.( 14 ); m.supplies( game.player.x, game.player.z, [ 'health', 'armor', 'ammo', 'ammo' ] ); },
 					skip() { if ( game.player.vehicle ) game.player.exit(); warp( m, tower.x + 40, tower.z + 12 ); }
 				},
-				terminal( 1 ), terminal( 2 ), terminal( 3 ),
+				...[ 1, 2, 3 ].filter( ( n ) => n > opened ).map( terminal ),
 				{
 					text: 'm6.wave',
 					enter() {
@@ -493,6 +534,8 @@ export const STORY = [
 		}
 	}
 ];
+
+const isDown = ( c ) => c.dead || c.removed;
 
 // ---- small models -------------------------------------------------------------------------------------------------
 

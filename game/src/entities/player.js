@@ -1,5 +1,6 @@
 import { PLAYER } from '../core/config.js';
-import { angleDelta } from '../core/math.js';
+import { PlayerStyle } from './player-style.js';
+import { angleDelta, approach, lerp, smoothstep } from '../core/math.js';
 
 const PROMPT = 'vehicle';
 
@@ -19,10 +20,17 @@ export class Player {
 		this.inputEnabled = true;
 		this.district = null;
 		this._target = null;
+		// numbers that may hold a fraction start as one, see vehicle.js
+		this._timer = this._steer = this._jump = this._nearTimer = NaN;
 		this._timer = 0;
+		/** Steering wheel position -1..1, see _hands(). */
+		this._steer = 0;
+		this._jump = 0;
 		this._promptText = null;
 		this._nearTimer = 0;
 		this.nearVehicle = null;
+		/** Near misses and drifts, see player-style.js. */
+		this.style = null;
 
 	}
 
@@ -99,13 +107,15 @@ export class Player {
 		const yaw = camera.yaw, s = Math.sin( yaw ), k = Math.cos( yaw );
 		// camera forward = (sin, cos), camera right = (-cos, sin)
 		const dx = s * my - k * mx, dz = k * my + s * mx;
-		const mag = Math.min( 1, Math.hypot( mx, my ) );
+		const mag = Math.min( 1, Math.sqrt( mx * mx + my * my ) );
 		const speed = aiming ? PLAYER.aimSpeed : on && input.held( 'sprint' ) && ! ready ? PLAYER.sprintSpeed : PLAYER.jogSpeed;
 		c.setMove( dx, dz, mag > 0.08 ? speed * mag : 0 );
 		c.face( ready ? yaw : null );
 		c.setAim( ready && gun, camera.pitch );
 		if ( ! on ) { this._prompt( null ); return; }
-		if ( input.pressed( 'jump' ) ) c.jump();
+		// a press just before touching down still counts
+		if ( input.pressed( 'jump' ) ) this._jump = 0.16; else this._jump -= dt;
+		if ( this._jump > 0 && c.jump() ) this._jump = 0;
 
 		if ( ( this._nearTimer -= dt ) <= 0 ) { this._nearTimer = 0.1; this.nearVehicle = this.findVehicle(); this._prompt( this.nearVehicle ); }
 		if ( input.pressed( 'enter' ) ) this.tryEnter( this.findVehicle() );
@@ -116,18 +126,9 @@ export class Player {
 	findVehicle( range = PLAYER.enterRange ) {
 
 		const c = this.character;
-		let best = null, bs = Infinity;
-		this.game.physics.queryEntities( c.x, c.z, range + 2.5, ( v, d2 ) => {
-
-			if ( v.destroyed || v.locked || v.velocity > 6 ) return;
-			const reach = Math.sqrt( d2 ) - v.hx;
-			if ( reach > range ) return;
-			const facing = Math.abs( angleDelta( c.heading, Math.atan2( v.x - c.x, v.z - c.z ) ) );
-			const score = reach + facing * 0.6;
-			if ( score < bs ) { bs = score; best = v; }
-
-		}, 'vehicle' );
-		return best;
+		_find.c = c; _find.range = range; _find.best = null; _find.score = Infinity;
+		this.game.physics.queryEntities( c.x, c.z, range + 2.5, usable, 'vehicle' );
+		return _find.best;
 
 	}
 
@@ -149,12 +150,19 @@ export class Player {
 		const cancel = this.game.input.pressed( 'enter' ) || v.removed || v.destroyed || v.velocity > 7;
 		if ( cancel && this._timer > 0.15 ) { this.mode = 'foot'; c.noCollide = false; return; }
 
-		// use whichever side is closer; the driver slides over
-		const door = v.def.doors[ 0 ];
-		const a = v.localToWorld( door.x, door.z, _a ), b = v.localToWorld( - door.x, door.z, _b );
-		const t = Math.hypot( a.x - c.x, a.z - c.z ) <= Math.hypot( b.x - c.x, b.z - c.z ) + 0.6 ? a : b;
-		const dx = t.x - c.x, dz = t.z - c.z, d = Math.hypot( dx, dz );
-		if ( d > 0.35 && this._timer < 1.6 ) { c.face( null ); c.setMove( dx, dz, Math.min( PLAYER.jogSpeed, 1.6 + d * 3 ) ); return; }
+		// Whichever door is closer; the driver slides over. Seen from the car: a spot beside the door, reached by going round the bodywork.
+		const door = v.def.doors[ 0 ], reach = v.hx + c.radius;
+		const wx = c.x - v.x, wz = c.z - v.z, lz = wx * v.sin + wz * v.cos, lx = wx * v.cos - wz * v.sin;
+		const side = lx < 0 ? - 1 : 1, beside = Math.abs( lx ) > v.hx, dz = door.z - lz;
+		if ( ( ! beside || Math.abs( dz ) > 0.45 || Math.abs( lx ) > reach + 0.4 ) && this._timer < 1.1 ) {
+
+			// in front of or behind the car: out to the side first, then along it
+			const t = v.localToWorld( side * ( reach + 0.08 ), beside ? door.z : Math.sign( lz ) * Math.max( Math.abs( lz ), v.hz + c.radius ), _a );
+			const mx = t.x - c.x, mz = t.z - c.z;
+			c.face( null ); c.setMove( mx, mz, Math.min( PLAYER.sprintSpeed, 2.6 + ( Math.abs( dz ) + Math.abs( Math.abs( lx ) - reach ) ) * 3 ) );
+			return;
+
+		}
 
 		c.stop();
 		const driver = v.driver;
@@ -167,13 +175,13 @@ export class Player {
 
 		v.controller = null; v.owner = 'player';
 		v.resetControls();
-		if ( c.enterVehicle( v, 0 ) ) { this.mode = 'driving'; this.game.camera.onEnterVehicle( v ); } else this.mode = 'foot';
+		if ( c.enterVehicle( v, 0 ) ) { this.mode = 'driving'; this._steer = 0; this.game.camera.onEnterVehicle( v ); } else this.mode = 'foot';
 
 	}
 
 	// ---- driving ---------------------------------------------------------------------------------------------
 
-	_drive() {
+	_drive( dt ) {
 
 		this.mode = 'driving';
 		const { input } = this.game, v = this.vehicle, k = v.controls;
@@ -182,10 +190,12 @@ export class Player {
 
 		k.throttle = input.axis.throttle - input.axis.brake;
 		k.brake = 0;
-		k.steer = input.axis.steer;
+		k.steer = this._hands( input.axis.steer, v, dt );
 		k.handbrake = input.held( 'handbrake' );
 		v.setHorn( input.held( 'horn' ) );
 		if ( input.pressed( 'lights' ) ) { v.lightsAuto = false; v.lights = ! v.lights; }
+
+		( this.style ??= new PlayerStyle( this.game ) ).update( v, dt );
 
 		if ( input.pressed( 'enter' ) ) this._wantExit = true;
 		if ( this._wantExit ) {
@@ -194,6 +204,21 @@ export class Player {
 			if ( v.velocity > PLAYER.exitMaxSpeed && ! v.destroyed ) { k.throttle = 0; k.brake = 1; if ( ! input.held( 'enter' ) && input.axis.throttle > 0 ) this._wantExit = false; } else this.exit();
 
 		}
+
+	}
+
+	/**
+	 * What the hands make of the steering axis. Keys are all or nothing, so they turn the wheel at a rate: quick in town, slower at speed,
+	 * quicker back to the middle, and quick again while the car slides and wants catching. A stick is eased by the thumb already: it is followed as it is,
+	 * all the way across within 0.15 s.
+	 */
+	_hands( want, v, dt ) {
+
+		const sp = v.velocity, now = this._steer, key = ! this.game.input.stick;
+		const calm = smoothstep( 6, 34, sp ), back = Math.abs( want ) < Math.abs( now ) || want * now < 0;
+		let rate = ! key ? 14 : back ? lerp( 14, 11, calm ) : lerp( 11, 5.5, calm );
+		if ( v.drift > 0.15 ) rate = Math.max( rate, 9 );
+		return this._steer = approach( now, want, rate * dt / this.game.timeScale ); // slow motion slows the world, not the hands
 
 	}
 
@@ -230,8 +255,18 @@ export class Player {
 
 	}
 
-	reset() { this.character = null; this.mode = 'foot'; this.district = null; this.inputEnabled = true; this._wantExit = false; this._target = null; this.nearVehicle = null; this._promptText = null; }
+	reset() { this.character = null; this._timer = this._steer = this._jump = this._nearTimer = 0; this.mode = 'foot'; this.district = null; this.inputEnabled = true; this._wantExit = false; this._target = null; this.nearVehicle = null; this._promptText = null; this.style?.reset(); }
 
 }
 
-const _a = { x: 0, z: 0 }, _b = { x: 0, z: 0 };
+const _a = { x: 0, z: 0 };
+const _find = { c: null, range: 0, best: null, score: 0 };
+const usable = ( v, d2 ) => {
+
+	if ( v.destroyed || v.locked || v.velocity > 6 ) return;
+	const c = _find.c, reach = Math.sqrt( d2 ) - v.hx;
+	if ( reach > _find.range ) return;
+	const score = reach + Math.abs( angleDelta( c.heading, Math.atan2( v.x - c.x, v.z - c.z ) ) ) * 0.6;
+	if ( score < _find.score ) { _find.score = score; _find.best = v; }
+
+};

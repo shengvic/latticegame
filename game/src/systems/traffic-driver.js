@@ -1,5 +1,6 @@
 import { clamp, approach } from '../core/math.js';
-import { laneFrame } from './ambient-util.js';
+import { driverSteer } from '../entities/vehicle.js';
+import { laneFrame, frameAt } from './ambient-util.js';
 
 const TURN_SPEED = { car: 4.6, carRight: 3.3, scooter: 5.4, alley: 3.4 };
 /** Comfortable deceleration the driver plans with, m/s2. */
@@ -8,8 +9,11 @@ const MAX_SAMPLES = 32;
 
 // scratch state of the path scan (one scan at a time)
 const _px = new Float32Array( MAX_SAMPLES ), _pz = new Float32Array( MAX_SAMPLES ), _tx = new Float32Array( MAX_SAMPLES ), _tz = new Float32Array( MAX_SAMPLES ), _u = new Float32Array( MAX_SAMPLES );
-let _tight = false, _n = 0, _self = null, _hw = 0, _best = 0, _hit = null, _hitV = 0, _speed = 0;
-const _f = { x: 0, z: 0, tx: 0, tz: 1 }, _g = { x: 0, z: 0, tx: 0, tz: 1 };
+let _tight = false, _n = 0, _self = null, _best = 0, _hit = null;
+// Numbers with fractions are kept in objects: a plain variable of the module would get a new one on the heap with every assignment.
+const _num = { hw: NaN, hitV: NaN, speed: NaN }, _f = { s: NaN, x: NaN, z: NaN, tx: NaN, tz: NaN }, _g = { s: NaN, x: NaN, z: NaN, tx: NaN, tz: NaN };
+/** Point and direction the callbacks below compare with. */
+const _merge = { x: NaN, z: NaN, tx: NaN, tz: NaN }, _spot = { x: NaN, z: NaN };
 
 /** Does entity `e` stand (or will it be) on one of the path samples? Keeps the closest hit. */
 function testEntity( e ) {
@@ -17,22 +21,22 @@ function testEntity( e ) {
 	if ( e === _self || e.dead ) return;
 	const isCar = e.type === 'vehicle';
 	const ambient = isCar && e.owner === 'traffic';
-	const er = isCar ? e.radius : _tight ? e.radius : e.radius + 0.15, reach = er + _hw;
+	const er = isCar ? e.radius : _tight ? e.radius : e.radius + 0.15, reach = er + _num.hw;
 	const moving = ! ambient && e.vx * e.vx + e.vz * e.vz > 0.2;
 	for ( let i = 0; i < _best; i ++ ) {
 
 		let ex = e.x, ez = e.z;
-		if ( moving ) { const t = Math.min( 1.3, _u[ i ] / Math.max( 3, _speed ) ); ex += e.vx * t; ez += e.vz * t; }
+		if ( moving ) { const t = Math.min( 1.3, _u[ i ] / Math.max( 3, _num.speed ) ); ex += e.vx * t; ez += e.vz * t; }
 		const dx = _px[ i ] - ex, dz = _pz[ i ] - ez;
 		if ( dx * dx + dz * dz > reach * reach ) continue;
 		if ( isCar ) {
 
 			const lz = Math.abs( dx * e.sin + dz * e.cos ) - e.hz, lx = Math.abs( dx * e.cos - dz * e.sin ) - e.hx;
-			if ( lz > _hw || lx > _hw || ( lz > 0 && lx > 0 && lz * lz + lx * lx > _hw * _hw ) ) continue;
+			if ( lz > _num.hw || lx > _num.hw || ( lz > 0 && lx > 0 && lz * lz + lx * lx > _num.hw * _num.hw ) ) continue;
 
 		}
 
-		_best = i; _hit = e; _hitV = e.vx * _tx[ i ] + e.vz * _tz[ i ];
+		_best = i; _hit = e; _num.hitV = e.vx * _tx[ i ] + e.vz * _tz[ i ];
 		return;
 
 	}
@@ -118,6 +122,9 @@ export class Driver {
 		this.traffic = traffic; this.game = game; this.city = game.world.city; this.vehicle = vehicle;
 		this.scooter = vehicle.def.kind === 'scooter';
 		this.gone = false;
+		// numbers that may hold a fraction start as one, see entities/vehicle.js
+		this.s = this.exitS = this.home = this.off = this.offT = this.lat = this.pace = this.nerve = this.gap = this.gapV = this.stand = this.stop = this.waited = this.blocked = NaN;
+		this.passT = this.passTry = this.reverse = this.lost = this.still = this.ax = this.az = this.turning = this.scare = this.daze = this.panic = this.hornT = this.hornNext = this.caught = this.fails = NaN;
 		this.lane = lane; this.s = s; this.exitS = lane.length; this.way = null; this.claim = 0; this.claimWay = null; this.caught = 0; this.fails = 0;
 		/** Kept offset inside the lane: scooters ride staggered, cars in the middle. */
 		this.home = this.scooter ? rng.range( - 1.05, 0.95 ) : rng.range( - 0.15, 0.15 );
@@ -129,8 +136,8 @@ export class Driver {
 		this.redWait = false; this.waited = 0; this.blocked = 0; this.passT = 0; this.passTry = 0; this.reverse = 0; this.lost = 0;
 		/** Seconds without real progress (3 m), red lights excluded; unlike `blocked` no manoeuvre resets it. */
 		this.still = 0; this.ax = vehicle.x; this.az = vehicle.z;
-		this.turning = 0; this.daze = 0; this.panic = 0; this.hornT = 0; this.hornNext = 0;
-		this.tick = 0; this.kind = null; this.pillion = null;
+		this.turning = 0; this.scare = 0; this.duck = false; this.daze = 0; this.panic = 0; this.hornT = 0; this.hornNext = 0;
+		this.tick = 0; this.kind = null; this.pillion = null; this.pillionKind = null;
 		this._enter( lane );
 
 	}
@@ -179,9 +186,12 @@ export class Driver {
 	}
 
 	/** Path frame `u` metres ahead of the vehicle centre. */
-	at( u, out ) {
+	at( u, out ) { out.s = u; return this.ahead( out ); }
 
-		let lane = this.lane, s = this.s + u;
+	/** The same with the distance in `out.s`. */
+	ahead( out ) {
+
+		let lane = this.lane, s = this.s + out.s;
 		if ( s > this.exitS && this.way ) {
 
 			s -= this.exitS;
@@ -191,7 +201,8 @@ export class Driver {
 
 		}
 
-		return laneFrame( lane, s, out );
+		out.s = s;
+		return frameAt( lane, out );
 
 	}
 
@@ -208,32 +219,34 @@ export class Driver {
 
 		}
 
-		if ( l.kind === 'alley' ) return this.s < 5 || l.length - this.s < 8 ? - 0.42 : 0.12;
+		if ( l.kind === 'alley' ) return this.s < 3 || l.length - this.s < 7.5 ? - 0.42 : 0.12;
 		return this.way?.kind === 'alley' ? - 0.42 * clamp( this.s / 5, 0, 1 ) : 0;
 
 	}
 
 	/**
 	 * Free distance along the path when moving over to lateral offset `off`, from `u0` to `dist` (from the vehicle centre).
-	 * Fills _hit / _hitV; returns the distance from the front bumper, or 99.
+	 * Fills _hit / _num.hitV; returns the distance from the front bumper, or 99.
 	 */
 	scan( off, u0, dist, margin ) {
 
 		const v = this.vehicle, blend = clamp( 4 + v.velocity * 0.8, 4, 12 ), step = Math.max( this.scooter ? 1 : 1.4, ( dist - u0 ) / ( MAX_SAMPLES - 1 ) );
+		const was = this.lat;
 		_n = 0;
 		for ( let u = u0; u <= dist && _n < MAX_SAMPLES; u += step ) {
 
-			this.at( u, _f );
-			const k = clamp( 1 - u / blend, 0, 1 ), lat = off + ( this.lat - off ) * k * k * ( 3 - 2 * k );
-			_px[ _n ] = _f.x - _f.tz * lat; _pz[ _n ] = _f.z + _f.tx * lat; _tx[ _n ] = _f.tx; _tz[ _n ] = _f.tz; _u[ _n ++ ] = Math.max( 0, u );
+			_f.s = u; this.ahead( _f );
+			const k = u >= blend ? 0 : u <= 0 ? 1 : 1 - u / blend, lat = off + ( was - off ) * k * k * ( 3 - 2 * k );
+			_px[ _n ] = _f.x - _f.tz * lat; _pz[ _n ] = _f.z + _f.tx * lat; _tx[ _n ] = _f.tx; _tz[ _n ] = _f.tz; _u[ _n ++ ] = u > 0 ? u : 0;
 
 		}
 
 		if ( _n === 0 ) return 99;
-		_self = v; _hw = v.hx + margin; _best = _n; _hit = null; _hitV = 0; _speed = v.velocity;
+		_self = v; _num.hw = v.hx + margin; _best = _n; _hit = null; _num.hitV = 0; _num.speed = v.velocity;
 		const mid = _n >> 1;
-		const reach = Math.hypot( _px[ 0 ] - _px[ mid ], _pz[ 0 ] - _pz[ mid ] ), reach2 = Math.hypot( _px[ _n - 1 ] - _px[ mid ], _pz[ _n - 1 ] - _pz[ mid ] );
-		this.game.physics.queryEntities( _px[ mid ], _pz[ mid ], Math.max( reach, reach2 ) + 4.5, testEntity );
+		const reach = Math.max( ( _px[ 0 ] - _px[ mid ] ) ** 2 + ( _pz[ 0 ] - _pz[ mid ] ) ** 2, ( _px[ _n - 1 ] - _px[ mid ] ) ** 2 + ( _pz[ _n - 1 ] - _pz[ mid ] ) ** 2 );
+		_spot.x = _px[ mid ]; _spot.z = _pz[ mid ];
+		this.game.physics.around( _spot, Math.ceil( Math.sqrt( reach ) + 4.5 ), testEntity );
 		return _hit ? Math.max( 0, _u[ _best ] - v.hz - 0.3 ) : 99;
 
 	}
@@ -246,6 +259,9 @@ export class Driver {
 		if ( this.panic > 0 ) this.panic -= dt;
 		if ( this.daze > 0 ) this.daze -= dt;
 
+		if ( this.scare > 0 ) this.scare -= dt;
+		this._alarm( now, sp );
+
 		// --- junction ahead
 		this.stop = 999; this.redWait = false;
 		if ( this.lane.kind !== 'connector' && this.way && ! this.claim ) this._junction( dt, sp );
@@ -254,8 +270,8 @@ export class Driver {
 		const squeeze = this.blocked > 24;
 		_tight = this.blocked > 5 || this.offT !== this._homeOffset();
 		const look = v.hz + clamp( 6 + sp * 2.1, 8, 34 );
-		this.gap = this.scan( this.offT, v.hz + 0.3, look, squeeze ? - 0.1 : this.scooter ? 0.14 : 0.24 );
-		this.other = _hit; this.gapV = Math.max( 0, _hitV );
+		this.gap = this.scan( this.offT, v.hz + 0.3, look, squeeze ? - 0.1 : ! this.scooter ? 0.24 : this.lane.cls === 'alley' && _tight ? 0.03 : 0.14 );
+		this.other = _hit; this.gapV = Math.max( 0, _num.hitV );
 		const o = this.other;
 		this.stand = ! o ? 0 : o.type === 'character' ? 1.8 : squeeze ? 0.2 : this.scooter ? 0.8 : 1.5;
 
@@ -274,7 +290,7 @@ export class Driver {
 		const home = this._homeOffset();
 		if ( this.offT !== home && now > this.passT ) {
 
-			if ( this.lane.kind === 'connector' || ( this.lane.kind === 'alley' && ( this.s < 5 || this.lane.length - this.s < 8 ) ) || Math.abs( this.off - home ) < 0.3 || this.scan( home, - v.hz - 2, v.hz + 11, this.lane.cls === 'alley' ? 0.14 : 0.3 ) === 99 ) this.offT = home;
+			if ( this.lane.kind === 'connector' || ( this.lane.kind === 'alley' && ( this.s < 3 || this.lane.length - this.s < 7.5 ) ) || Math.abs( this.off - home ) < 0.3 || this.scan( home, - v.hz - 2, v.hz + 11, this.lane.cls === 'alley' ? 0.14 : 0.3 ) === 99 ) this.offT = home;
 			else this.passT = now + 0.4;
 
 		}
@@ -282,10 +298,13 @@ export class Driver {
 		if ( o && now > this.passTry && this.gap < 16 ) {
 
 			const slow = lead && o.velocity > 0.6 && o.velocity < sp + 0.5 && o.velocity < this.lane.speed * this.pace * 0.75 && this.gap < 9;
-			if ( parked || o.destroyed || ( this.blocked > 5 && ! lead?.redWait ) || ( slow && this.scooter ) || ( o.type === 'character' && this.blocked > 3 ) ) {
+			// nose to nose between two walls: both keep right, and the one with the higher number backs off when that is not enough
+			const duel = lead && this.lane.kind === 'alley' && o.sin * v.sin + o.cos * v.cos < - 0.3;
+			if ( parked || o.destroyed || ( duel && this.blocked > 0.8 ) || ( this.blocked > 5 && ! lead?.redWait ) || ( slow && this.scooter ) || ( o.type === 'character' && ( this.scooter && o.vx * o.vx + o.vz * o.vz < 0.3 || this.blocked > ( this.scooter ? 0.6 : 3 ) ) ) ) {
 
 				this.passTry = now + 0.7;
-				if ( ! this.tryPass( o, slow ) && this.blocked > 6 && this.reverse <= 0 && this.gap < 3.5 && this.blocked % 6 < 1.2 && this._rearClear() ) this.reverse = 1.1;
+				// too close to get round it: back off and look again
+				if ( ! this.tryPass( o, slow ) && this.reverse <= 0 && this.gap < 3.5 && ( this.blocked > 6 && this.blocked % 6 < 1.2 || this.scooter && this.blocked > 1.5 && ( ! lead || duel && v.id > o.id ) ) && this._rearClear() ) this.reverse = 1.1;
 
 			}
 
@@ -316,6 +335,39 @@ export class Driver {
 
 	}
 
+	/**
+	 * Somebody drives like a madman: the player's car comes close within the next moments. Whoever is cut off stands on the brake and
+	 * leans on the horn, whoever is approached from behind or head-on makes room to the side the car does not come from.
+	 */
+	_alarm( now, sp ) {
+
+		const p = this.game.player.vehicle, v = this.vehicle;
+		if ( ! p || p === v || this.panic > 0 || this.turning > 0 ) return;
+		const rx = p.x - v.x, rz = p.z - v.z, d2 = rx * rx + rz * rz;
+		if ( d2 > 55 * 55 ) return;
+		const ps = p.velocity;
+		if ( ps < 9 ) return;
+		const wx = p.vx - v.vx, wz = p.vz - v.vz, w2 = wx * wx + wz * wz, closing = - ( rx * wx + rz * wz );
+		if ( closing <= 0 || w2 < 16 ) return;
+		const t = closing / w2; // seconds until it is closest
+		if ( t > 0.9 + this.nerve * 0.9 ) return;
+		const cx = rx + wx * t, cz = rz + wz * t, ahead = cx * v.sin + cz * v.cos, side = cz * v.sin - cx * v.cos; // where it is then; + = right of us
+		if ( Math.abs( side ) > v.hx + p.hx + 1.3 || Math.abs( ahead ) > v.hz + p.hz + 1.5 ) return;
+		const fresh = this.scare <= 0;
+		this.scare = 1.3;
+		const along = ( p.vx * v.sin + p.vz * v.cos ) / ps;
+		// brake for what comes from the side or cuts in; not for what comes from behind
+		this.duck = Math.abs( along ) < 0.75 || rx * v.sin + rz * v.cos > 0;
+		if ( fresh && now > this.hornNext ) this.honk( now, 0.35 + this.nerve * 0.7 );
+		const lane = this.lane, e = lane.kind === 'road' && lane.edge >= 0 ? this.city.net.edges[ lane.edge ] : null;
+		if ( ! e || ! fresh || Math.abs( along ) < 0.6 ) return;
+		// as far as the lane has room: to the kerb, or towards the middle without crossing it
+		const base = lane.cls === 'avenue' ? ( lane.index ? 5.35 : 1.95 ) : 1.8, maxR = e.half - base - v.hx - 0.15, maxL = - Math.max( 0, base - v.hx - 0.2 );
+		const off = clamp( this.off + ( side > 0 ? - 1.5 : 1.5 ), maxL, maxR );
+		if ( Math.abs( off - this.off ) > 0.3 && this.scan( off, v.hz + 0.3, v.hz + 9, 0.05 ) === 99 ) { this.offT = off; this.passT = now + 1.6; }
+
+	}
+
 	_junction( dt, sp ) {
 
 		const v = this.vehicle, lane = this.lane, way = this.way, city = this.city, J = this.traffic.junctions;
@@ -323,12 +375,20 @@ export class Driver {
 		if ( lane.kind === 'alley' ) {
 
 			// merge from an alley: look left along the road
-			if ( left > 14 ) return;
+			if ( left > 16 ) return;
 			if ( left < - 1.5 || this.waited > 7 || this.panic > 0 ) return;
+			if ( left > 4 ) { // somebody is coming in through the gate: wait where two fit side by side
+
+				this.at( this.exitS - this.s, _g );
+				_merge.tx = _g.tx; _merge.tz = _g.tz; _busy = false; _self = v;
+				this.game.physics.around( _g, 5.5, enterTest, 'vehicle' );
+				if ( _busy ) { this.stop = Math.max( 0, left - 8 ); return; }
+
+			}
 			const to = city.net.lanes[ way.next[ 0 ] ];
 			laneFrame( to, Math.max( 0, way.joinS - 7 ), _g );
-			_mergeX = _g.x; _mergeZ = _g.z; _mergeTx = _g.tx; _mergeTz = _g.tz; _busy = false; _self = v;
-			this.game.physics.queryEntities( _g.x, _g.z, 15, mergeTest, 'vehicle' );
+			_merge.x = _g.x; _merge.z = _g.z; _merge.tx = _g.tx; _merge.tz = _g.tz; _busy = false; _self = v;
+			this.game.physics.around( _g, 15, mergeTest, 'vehicle' );
 			if ( _busy ) this.stop = Math.max( 0, left );
 			return;
 
@@ -339,8 +399,9 @@ export class Driver {
 			// turning into an alley: let people out first, the gate is one scooter wide; do not wait for long
 			if ( left > 9 || left < - 1.5 ) return;
 			laneFrame( way, way.length, _g );
-			_mergeX = _g.x; _mergeZ = _g.z; _mergeTx = _g.tx; _mergeTz = _g.tz; _busy = false; _self = v;
-			this.game.physics.queryEntities( _g.x + _g.tx * 3, _g.z + _g.tz * 3, 9, gateTest, 'vehicle' );
+			_merge.x = _g.x; _merge.z = _g.z; _merge.tx = _g.tx; _merge.tz = _g.tz; _busy = false; _self = v;
+			_spot.x = _g.x + _g.tx * 3; _spot.z = _g.z + _g.tz * 3;
+			this.game.physics.around( _spot, 9, gateTest, 'vehicle' );
 			if ( ! _busy ) return;
 			this.stop = Math.max( 0, left );
 			if ( this.waited > 2.5 ) { this.waited = 0; this.exitS = lane.length; this._choose( lane ); this.stop = 999; }
@@ -363,8 +424,8 @@ export class Driver {
 		const to = city.net.lanes[ way.next[ 0 ] ];
 		laneFrame( to, v.hz + 1.5, _g );
 		const lat = this.home;
-		_mergeX = _g.x - _g.tz * lat; _mergeZ = _g.z + _g.tx * lat; _busy = false; _self = v;
-		this.game.physics.queryEntities( _mergeX, _mergeZ, this.scooter ? 2.2 : 4, roomTest, 'vehicle' );
+		_merge.x = _g.x - _g.tz * lat; _merge.z = _g.z + _g.tx * lat; _busy = false; _self = v;
+		this.game.physics.around( _merge, this.scooter ? 2.2 : 4, roomTest, 'vehicle' );
 		if ( _busy ) return;
 		if ( J.tryClaim( this, lane.inter, way ) ) this.stop = 999;
 
@@ -376,7 +437,7 @@ export class Driver {
 	tryPass( o, weaveOnly ) {
 
 		const v = this.vehicle, lane = this.lane;
-		if ( lane.cls === 'alley' && ( weaveOnly || lane.kind !== 'alley' || this.s < 7 || this.exitS - this.s < 10 ) ) return false; // the gates have posts
+		if ( lane.cls === 'alley' && ( weaveOnly || lane.kind !== 'alley' || this.s < 4 || this.exitS - this.s < 8 ) ) return false; // the gates have posts
 		const e = lane.edge >= 0 ? this.city.net.edges[ lane.edge ] : null;
 		// position of the lane centre right of the road's centre line
 		const base = lane.cls === 'alley' ? 0.45 : ! e ? 0 : lane.cls === 'avenue' ? ( lane.index ? 5.35 : 1.95 ) : 1.8;
@@ -385,12 +446,13 @@ export class Driver {
 		const dist = v.hz + this.gap + ( o.type === 'vehicle' ? o.hz * 2 + 4 : 4 );
 		if ( weaveOnly && ( lane.kind === 'connector' || this.exitS - this.s < 20 ) ) return false;
 		if ( e && lane.kind === 'road' && this.exitS - this.s < 16 && this.blocked < 9 && o.controller ) return false; // too close to the junction
-		for ( let k = 0; k < PASS.length; k ++ ) {
+		const alley = lane.cls === 'alley', offs = alley ? PASS_ALLEY : PASS;
+		for ( let k = 0; k < offs.length; k ++ ) {
 
-			const off = this.off + PASS[ k ];
+			const off = alley ? offs[ k ] : this.off + offs[ k ];
 			if ( off > maxR || off < maxL || ( weaveOnly && Math.abs( off ) > 1.5 ) ) continue;
 			if ( base + off < 0.3 && lane.cls !== 'alley' && ! this._oncomingClear( off ) ) continue;
-			if ( this.scan( off, v.hz + 0.3, Math.min( dist, 32 ), _tight ? 0.04 : 0.12 ) !== 99 ) continue;
+			if ( this.scan( off, v.hz + 0.3, Math.min( dist, 32 ), alley ? 0.06 : _tight ? 0.04 : 0.12 ) !== 99 ) continue;
 			this.offT = off; this.passT = this.game.time + ( weaveOnly ? 2.2 : 2.6 );
 			this.blocked *= 0.4;
 			return true;
@@ -404,8 +466,8 @@ export class Driver {
 	_oncomingClear( off ) {
 
 		this.at( 18, _g );
-		_mergeX = _g.x - _g.tz * off; _mergeZ = _g.z + _g.tx * off; _mergeTx = _g.tx; _mergeTz = _g.tz; _busy = false; _self = this.vehicle;
-		this.game.physics.queryEntities( _mergeX, _mergeZ, 24, oncomingTest, 'vehicle' );
+		_merge.x = _g.x - _g.tz * off; _merge.z = _g.z + _g.tx * off; _merge.tx = _g.tx; _merge.tz = _g.tz; _busy = false; _self = this.vehicle;
+		this.game.physics.around( _merge, 24, oncomingTest, 'vehicle' );
 		return ! _busy;
 
 	}
@@ -413,8 +475,8 @@ export class Driver {
 	_rearClear() {
 
 		const v = this.vehicle;
-		_mergeX = v.x - v.sin * ( v.hz + 1.4 ); _mergeZ = v.z - v.cos * ( v.hz + 1.4 ); _busy = false; _self = v;
-		this.game.physics.queryEntities( _mergeX, _mergeZ, v.hx + 1.6, anyTest );
+		_merge.x = v.x - v.sin * ( v.hz + 1.4 ); _merge.z = v.z - v.cos * ( v.hz + 1.4 ); _busy = false; _self = v;
+		this.game.physics.around( _merge, this.scooter ? 2 : 2.6, anyTest );
 		return ! _busy;
 
 	}
@@ -478,16 +540,17 @@ export class Driver {
 
 		}
 
+		if ( this.scare > 0 && this.duck ) want *= 0.3;
 		if ( this.daze > 0 ) want = 0;
 		this.caught = want > 1.5 && sp < 0.3 && this.reverse <= 0 ? this.caught + dt : 0;
 
 		// --- steering: pure pursuit on the offset path
-		this.off = approach( this.off, this.offT, ( 0.25 + sp * 0.28 ) * dt );
+		this.off = approach( this.off, this.offT, ( 0.25 + sp * ( this.scare > 0 ? 0.45 : 0.28 ) ) * dt );
 		const wb = v.def.wheelbase, Ld = clamp( wb * 0.8 + 1.1 + sp * 0.5, 2.2, 15 );
-		this.at( Ld, _f );
+		_f.s = Ld; this.ahead( _f );
 		const tx = _f.x - _f.tz * this.off - v.x, tz = _f.z + _f.tx * this.off - v.z;
 		const right = tz * v.sin - tx * v.cos, fwd = tx * v.sin + tz * v.cos, d2 = Math.max( 1, tx * tx + tz * tz );
-		const max = v.def.steer / ( 1 + sp * 0.055 + sp * sp * 0.0009 );
+		const max = driverSteer( v.def, sp );
 		let steer = fwd < 0 ? Math.sign( right ) : clamp( Math.atan( wb * 2 * right / d2 ) / max, - 1, 1 );
 
 		if ( this.turning > 0 && this.scooter && fwd < 0.8 * Math.sqrt( d2 ) ) {
@@ -536,28 +599,39 @@ export class Driver {
 
 /** Offsets tried when going around something, relative to the current one. */
 const PASS = [ 0.8, - 0.8, 1.3, - 1.3, 1.9, - 1.9, 2.6, - 2.6, 3.4, - 3.4, - 4 ];
+/** The same between the walls of an alley, from the lane's own line. */
+const PASS_ALLEY = [ 0.12, 0.54, 0.34, - 0.3, - 0.62, - 0.9, - 1.12, - 1.29 ];
 const _from = { x: 0, y: 0.8, z: 0 }, _dest = { x: 0, y: 0.8, z: 0 };
 const _opts = { heading: 0, max: 14, alleys: false };
-let _mergeX = 0, _mergeZ = 0, _mergeTx = 0, _mergeTz = 0, _busy = false;
+let _busy = false;
 
 /** Something on the merge lane that is close or arrives soon. */
 function mergeTest( e ) {
 
 	if ( e === _self || e.owner === 'parked' ) return;
-	const dx = e.x - _mergeX, dz = e.z - _mergeZ, across = dz * _mergeTx - dx * _mergeTz;
-	if ( Math.abs( across ) < 2.2 && e.vx * _mergeTx + e.vz * _mergeTz > 0.5 ) { _busy = true; return true; }
+	const dx = e.x - _merge.x, dz = e.z - _merge.z, across = dz * _merge.tx - dx * _merge.tz;
+	if ( Math.abs( across ) < 2.2 && e.vx * _merge.tx + e.vz * _merge.tz > 0.5 ) { _busy = true; return true; }
 
 }
 
 /** Somebody in or in front of the gate who is not going our way. */
-function gateTest( e ) { if ( e !== _self && e.owner !== 'parked' && e.sin * _mergeTx + e.cos * _mergeTz < 0.3 ) { _busy = true; return true; } }
+function gateTest( e ) { if ( e !== _self && e.owner !== 'parked' && e.sin * _merge.tx + e.cos * _merge.tz < 0.3 ) { _busy = true; return true; } }
+/** Somebody rides into the alley we are about to leave. */
+function enterTest( e ) {
+
+	const d = e.controller;
+	if ( e === _self || e.owner !== 'traffic' || ! d || ! d.lane || d.lane.cls !== 'alley' || e.sin * _merge.tx + e.cos * _merge.tz > - 0.3 && d.lane.kind !== 'connector' ) return;
+	if ( d.lane.kind === 'alley' ? d.s < 6 : d.lane.kind === 'connector' && d.way?.kind === 'alley' && d.s > d.lane.length - 5 ) { _busy = true; return true; }
+
+}
+
 function roomTest( e ) { if ( e !== _self && e.owner !== 'parked' && e.velocity < 1.2 ) { _busy = true; return true; } }
 function anyTest( e ) { if ( e !== _self ) { _busy = true; return true; } }
 
 function oncomingTest( e ) {
 
 	if ( e === _self ) return;
-	const dx = e.x - _mergeX, dz = e.z - _mergeZ, across = dz * _mergeTx - dx * _mergeTz;
-	if ( Math.abs( across ) < 2 && e.vx * _mergeTx + e.vz * _mergeTz < - 0.5 ) { _busy = true; return true; }
+	const dx = e.x - _merge.x, dz = e.z - _merge.z, across = dz * _merge.tx - dx * _merge.tz;
+	if ( Math.abs( across ) < 2 && e.vx * _merge.tx + e.vz * _merge.tz < - 0.5 ) { _busy = true; return true; }
 
 }

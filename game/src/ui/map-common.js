@@ -1,5 +1,6 @@
 import { WORLD } from '../core/config.js';
 import { num } from './dom.js';
+import { hypot } from '../systems/enforcer-nav.js';
 
 /**
  * Shared by the minimap and the big map: city drawing, blip glyphs, target lookup and the route over the road graph.
@@ -242,7 +243,7 @@ export class Route {
 	_push( x, z ) {
 
 		const i = this.count * 2;
-		if ( i ) this.length += Math.hypot( x - this.pts[ i - 2 ], z - this.pts[ i - 1 ] );
+		if ( i ) this.length += hypot( x - this.pts[ i - 2 ], z - this.pts[ i - 1 ] );
 		this.pts[ i ] = x; this.pts[ i + 1 ] = z;
 		this.count ++;
 

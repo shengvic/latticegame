@@ -10,15 +10,17 @@ export async function run( page, h ) {
 		for ( const c of [ ...g.entities.characters ] ) if ( c !== g.player.character ) g.entities.remove( c );
 		g.entities.flush();
 		const lane = g.world.city.nearestLane( 76, 330, { heading: Math.PI } ), out = { lods: Object.values( models ).filter( ( m ) => m.lods ).length };
-		const tris = ( o ) => o.geometry.index.count / 3 * ( o.isInstancedMesh ? o.count : 1 );
+		const tris = ( o ) => o.geometry.index.count / 3 * ( o.isInstancedMesh ? o.count : o.geometry.instanceCount ?? 1 );
 		const sum = ( root, shadow ) => { let t = 0; root.traverseVisible( ( o ) => { if ( o.isMesh && ( o.layers.isEnabled( SHADOW_LAYER ) === shadow || ( shadow && o.castShadow ) ) && ( shadow || o.layers.isEnabled( 0 ) ) ) t += tris( o ); } ); return t; };
-		const look = ( d ) => g.debug.view( { eye: [ lane.x, 1.7, lane.z + d ], target: [ lane.x, 1, lane.z ], fov: 62 } );
+		const man_ = ( shadow ) => { const { visual } = man, parts = shadow ? visual.model.shadow : visual.model.levels.flat(); return parts.reduce( ( t, p ) => t + ( p.mesh.visible ? tris( p.mesh ) : 0 ), 0 ); }; // the only office worker around
+		const view = ( v ) => { g.debug.view( v ); g.visuals.commit(); }; // people are handed over right before drawing
+		const look = ( d ) => view( { eye: [ lane.x, 1.7, lane.z + d ], target: [ lane.x, 1, lane.z ], fov: 62 } );
 		g.debug.teleport( lane.x + 1, lane.z, 0 );
 
 		// one car and one person at growing distances
 		const car = g.entities.spawnVehicle( 'veh_hatch', lane, 0 ), man = g.entities.spawnCharacter( 'char_ped_office', { x: lane.x - 1.6, z: lane.z }, 0 );
 		out.car = []; out.man = []; out.real = g.vehicleRenderer.sets.veh_hatch.real;
-		for ( const d of [ 5, 12, 20, 30, 60, 100 ] ) { look( d ); out.car.push( [ d, car.lod, sum( g.vehicleRenderer.group, false ) ] ); out.man.push( [ d, man.visual.lod, man.visual.root.visible ? sum( man.visual.root, false ) : 0 ] ); }
+		for ( const d of [ 5, 12, 20, 30, 60, 100 ] ) { look( d ); out.car.push( [ d, car.lod, sum( g.vehicleRenderer.group, false ) ] ); out.man.push( [ d, man.visual.lod, man_( false ) ] ); }
 
 		// hysteresis: walking to and fro around the switch distance does not flicker
 		const D = ( models.veh_hatch?.lods?.[ 0 ].distance ?? 40 ) * g.quality.lodScale;
@@ -32,16 +34,58 @@ export async function run( page, h ) {
 
 		// behind the camera nothing is drawn, but a close caster keeps its shadow
 		look( 4 ); const e = [ lane.x, 1.7, lane.z + 4 ];
-		g.debug.view( { eye: e, target: [ e[ 0 ], 1, e[ 2 ] + 10 ], fov: 62 } );
-		out.behind = [ sum( g.vehicleRenderer.group, false ), sum( man.visual.root, false ) ];
-		look( 6 ); out.shadow = [ sum( g.vehicleRenderer.group, true ), sum( man.visual.root, true ) ];
+		view( { eye: e, target: [ e[ 0 ], 1, e[ 2 ] + 10 ], fov: 62 } );
+		out.behind = [ sum( g.vehicleRenderer.group, false ), man_( false ) ];
+		look( 6 ); out.shadow = [ sum( g.vehicleRenderer.group, true ), man_( true ) ];
 
-		// LOD skin: same pose as the main mesh (compare the bounds of the skinned vertices)
-		const { Vector3, Box3 } = await import( 'three/webgpu' ), v = man.visual;
-		man.setMove( 0, 1, 1.5 ); g.debug.step( 0.5 );
-		v.root.updateMatrixWorld( true );
-		const box = ( m ) => { const b = new Box3(), p = new Vector3(); m.skeleton.update(); for ( let i = 0; i < m.geometry.attributes.position.count; i += 3 ) b.expandByPoint( m.getVertexPosition( i, p ).applyMatrix4( m.matrixWorld ) ); return [ ...b.min.toArray(), ...b.max.toArray() ]; };
-		if ( v.levels.length > 1 ) { const a = box( v.levels[ 0 ][ 0 ] ), b = box( v.levels[ 1 ][ 0 ] ); out.pose = Math.max( ...a.map( ( q, i ) => Math.abs( q - b[ i ] ) ) ); out.sameSkeleton = v.levels[ 0 ][ 0 ].skeleton === v.levels[ 1 ][ 0 ].skeleton && v.shadow[ 0 ].skeleton === v.levels[ 0 ][ 0 ].skeleton; }
+		// the body on the GPU is the one three.js would skin from the same bones, in both detail levels: compare a few hundred
+		// vertices, worked out from the crowd texture, with SkinnedMesh.getVertexPosition() of the model file
+		const { Vector3, Matrix4 } = await import( 'three/webgpu' ), v = man.visual, crowd = g.visuals.crowd;
+		const files = [ g.assets.getModel( 'char_ped_office' ), ...( g.assets.getModel( 'char_ped_office' )?.lods ?? [] ) ];
+		man.setMove( 0, 1, 1.5 ); g.debug.step( 0.5 ); look( 6 );
+		if ( ! v.blocky ) {
+
+			v.nodes[ 0 ].updateWorldMatrix( true, true ); v.root.updateMatrix();
+			for ( const n of v.nodes ) n.updateWorldMatrix( true, false );
+			const mesh = v.model.levels[ v.lod ][ 0 ].mesh, rows = mesh.geometry.attributes.iRow.array, data = crowd.texture.image.data, stride = crowd.width * 4;
+			out.crowd = { rows: crowd.used, instances: mesh.geometry.instanceCount };
+			out.pose = files.map( ( f ) => {
+
+				let skin; f.root.traverse( ( o ) => { if ( o.isSkinnedMesh ) skin ??= o; } );
+				const bones = v.model.skins[ 0 ].skeleton.bones.map( ( b ) => v.bones[ b.name ] ), index = skin.geometry.attributes.skinIndex, weight = skin.geometry.attributes.skinWeight, position = skin.geometry.attributes.position;
+				const inverses = v.model.skins[ 0 ].skeleton.boneInverses, names = v.model.skins[ 0 ].skeleton.bones.map( ( b ) => b.name ), own = skin.skeleton.bones.map( ( b ) => names.indexOf( b.name ) );
+				let worst = 0;
+				const p = new Vector3(), want = new Vector3(), t = new Vector3(), m = new Matrix4(), body = new Vector3(), got = new Vector3();
+				for ( let i = 0; i < position.count; i += 17 ) {
+
+					p.fromBufferAttribute( position, i ); want.set( 0, 0, 0 ); body.set( 0, 0, 0 );
+					for ( let k = 0; k < 4; k ++ ) {
+
+						const w = weight.getComponent( i, k ), j = own[ index.getComponent( i, k ) ];
+						if ( ! w ) continue;
+						want.addScaledVector( t.copy( p ).applyMatrix4( skin.bindMatrix ).applyMatrix4( m.multiplyMatrices( bones[ j ].matrixWorld, inverses[ j ] ) ), w );
+						const o = rows[ 0 ] * stride + 16 + j * 12, line = ( r ) => data[ o + r ] * p.x + data[ o + r + 1 ] * p.y + data[ o + r + 2 ] * p.z + data[ o + r + 3 ];
+						body.x += line( 0 ) * w; body.y += line( 4 ) * w; body.z += line( 8 ) * w;
+
+					}
+
+					const o = rows[ 0 ] * stride, line = ( r ) => data[ o + r ] * body.x + data[ o + r + 1 ] * body.y + data[ o + r + 2 ] * body.z + data[ o + r + 3 ];
+					worst = Math.max( worst, got.set( line( 0 ), line( 4 ), line( 8 ) ).distanceTo( want ) );
+
+				}
+
+				return worst;
+
+			} );
+
+		}
+
+		// a weapon in the hand points where the body looks
+		g.systems.combat.arm( man, 'pistol' ); man.stop(); man.face( 0.7 ); man.setAim( true, 0 ); g.debug.step( 1 );
+		const gun = v.attached[ 0 ], back = new Vector3(), front = new Vector3();
+		gun.updateWorldMatrix( true, false );
+		back.set( 0, 0, 0 ).applyMatrix4( gun.matrixWorld ); front.set( 0, 0, 1 ).applyMatrix4( gun.matrixWorld ).sub( back ).normalize();
+		out.barrel = [ front.x * Math.sin( man.heading ) + front.z * Math.cos( man.heading ), front.y ];
 
 		// props: all visible ones are drawn once, the detailed level only close by
 		const P = g.world.props, near = {};
@@ -66,10 +110,11 @@ export async function run( page, h ) {
 		h.assert( falls( r.man ) && r.man[ 0 ][ 2 ] > 3 * r.man[ 3 ][ 2 ] && r.man[ 3 ][ 2 ] > 0, 'character triangles fall with distance' );
 		h.assert( r.hysteresis.flips === 0 && r.hysteresis.far === 1 && r.hysteresis.near === 0, 'hysteresis' );
 		h.assert( r.zoom[ 0 ] === 1 && r.zoom[ 1 ] === 0, 'zoom' );
-		h.assert( r.sameSkeleton && r.pose < 0.06, 'the LOD follows the pose' );
+		h.assert( r.pose.length > 1 && Math.max( ...r.pose ) < 0.002 && r.crowd.instances === 1, `all levels follow the bones: ${ JSON.stringify( [ r.pose, r.crowd ] ) }` );
 
 	}
 
+	h.assert( r.barrel[ 0 ] > 0.97, `the pistol points forward: ${ r.barrel }` );
 	h.assert( r.behind[ 0 ] === 0 && r.behind[ 1 ] === 0, 'nothing drawn behind the camera' );
 	h.assert( r.shadow[ 0 ] > 0 && r.shadow[ 1 ] > 0, 'shadows near the player' );
 	h.assert( r.cap.drawn === Math.min( r.cap.visible, r.cap.capacity * 2 ) && r.cap.drawn <= 150, 'a crowd of one type is drawn' );

@@ -91,6 +91,7 @@ export function installDebug( game ) {
 
 			game.manual = true;
 			for ( const v of game.entities.vehicles ) v.syncRender( 1 );
+			game.visuals.begin();
 			for ( const c of game.entities.characters ) { c.syncRender( 1 ); c.updateVisual( 0, game.render.camera, game.quality.characterDistance ); }
 			const o = game.camera.override;
 			if ( o ) { const t = o.target, e = o.eye, d = Math.hypot( t[ 0 ] - e[ 0 ], t[ 2 ] - e[ 2 ] ) || 1, k = Math.min( 1, 40 / d ); game.view.x = e[ 0 ] + ( t[ 0 ] - e[ 0 ] ) * k; game.view.z = e[ 2 ] + ( t[ 2 ] - e[ 2 ] ) * k; game.view.y = 0; }

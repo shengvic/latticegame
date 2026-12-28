@@ -84,14 +84,14 @@ export class ParkedCars {
 	/** Puts a car on the closest empty spot that should have one. */
 	_fill( x, z, now, bulk ) {
 
-		_now = now; _bulk = bulk; _me = this; _phase = ( _phase + 1 ) % 8; _best = null; _bd = REACH * REACH;
-		this.grid.query( x, z, REACH, consider );
+		_q.x = x; _q.z = z; _q.now = now; _bulk = bulk; _me = this; _phase = ( _phase + 1 ) % 8; _best = null; _q.bd = REACH * REACH;
+		this.grid.each( x, z, REACH, consider );
 		const spot = _best;
 		if ( ! spot ) return false;
 		if ( this.live.length >= this.limit ) {
 
 			// full: trade the farthest unseen car for one that is clearly closer
-			let far = - 1, fd = _bd * 1.7 + 900;
+			let far = - 1, fd = _q.bd * 1.7 + 900;
 			for ( let i = 0; i < this.live.length; i ++ ) { const v = this.live[ i ].vehicle, d2 = ( v.x - x ) ** 2 + ( v.z - z ) ** 2; if ( d2 > fd ) { fd = d2; far = i; } }
 			if ( far < 0 || this.traffic.sight.sees( this.live[ far ].vehicle.x, this.live[ far ].vehicle.z, 2 ) ) return false;
 			this._store( far );
@@ -141,21 +141,24 @@ export class ParkedCars {
 	/** Expired notes are thrown away so the map cannot grow for ever. */
 	tidy( now ) { for ( const [ id, n ] of this.notes ) if ( n.until < now ) this.notes.delete( id ); }
 
-	reset() { this.live.length = 0; this.taken.clear(); this.notes.clear(); this.timer = 0; }
+	reset() { this.cursor = 0; _phase = 0; this.live.length = 0; this.taken.clear(); this.notes.clear(); this.timer = 0; }
 
 }
 
-let _phase = 0, _now = 0, _bulk = false, _me = null, _best = null, _bd = 0;
+/** Centre, time and best distance of the search, off the heap. */
+const _q = { x: NaN, z: NaN, now: NaN, bd: NaN };
+let _phase = 0, _bulk = false, _me = null, _best = null;
 
-function consider( spot, d2 ) {
+function consider( spot ) {
 
 	// a different eighth of the spots each time keeps the view tests cheap
 	if ( ! _bulk && spot.id % 8 !== _phase ) return;
-	if ( _me.taken.has( spot.id ) || d2 >= _bd || ! _me._model( spot ) ) return;
+	const d2 = ( spot.x - _q.x ) ** 2 + ( spot.z - _q.z ) ** 2;
+	if ( d2 >= _q.bd || _me.taken.has( spot.id ) || ! _me._model( spot ) ) return;
 	const note = _me.notes.get( spot.id );
-	if ( note && note.empty && note.until > _now ) return;
-	if ( _me.traffic.quiet.has( spot.x, spot.z, _now ) ) return;
+	if ( note && note.empty && note.until > _q.now ) return;
+	if ( _me.traffic.quiet.has( spot.x, spot.z, _q.now ) ) return;
 	if ( _bulk ? d2 < 8 * 8 : d2 < 20 * 20 || ( d2 < FAR * FAR && _me.traffic.sight.sees( spot.x, spot.z, spot.size === 'car' ? 2 : 1 ) ) ) return;
-	_bd = d2; _best = spot;
+	_q.bd = d2; _best = spot;
 
 }

@@ -5,6 +5,8 @@ const LEVELS = [ 0, 10, 30, 70, 130, 210, 300 ];
 const HEAT = {
 	gunfire: 3, hitrun: 8, carjack: 10, vandal: 1, killGuard: 40, assault: 6, kill: 18, explosion: 25, assaultGuard: 20, hitPatrol: 12, killWeaver: 60
 };
+/** Bumping and brushing people while fleeing never brings the last level: that takes shots, blasts or lives. */
+const RAM_CAP = 4;
 /** Heard through walls. */
 const LOUD = { gunfire: true, explosion: true };
 const SIGHT = 35, ENFORCER_RANGE = 60, HEARING = 45;
@@ -20,6 +22,8 @@ export function createTrace( game ) {
 	const cooldown = { active: false, remaining: 0, total: 0 };
 	/** entity -> game.time of the last assault counted for it, so a burst of bullets is one crime */
 	let assaulted = new WeakMap();
+	/** What brought the level to where it is: the kind of the last crime that counted, 'mission' or 'alarm' (HUD). */
+	let reason = null;
 	let points = 0, level = 0, minimum = 0, unseen = 0, gunfireAt = - 10, patrolHitAt = - 10, bust = 0, bustShow = 0;
 	const eye = { x: 0, y: 1.5, z: 0 }, spot = { x: 0, y: 1.2, z: 0 };
 
@@ -29,15 +33,19 @@ export function createTrace( game ) {
 	const byPlayer = ( source ) => source !== null && source !== undefined && ( source === player() || playersCar( source ) );
 	const isGuard = ( c ) => c.faction === 'guard' || c.faction === 'weaver';
 
-	function apply( next ) {
+	/** `escaped`: the level fell because the player stayed out of sight long enough. */
+	function apply( next, escaped = false ) {
 
 		if ( next === level ) return;
 		const previous = level;
 		level = next;
-		game.events.emit( 'trace:change', { level, previous } );
+		if ( level === 0 ) reason = null;
+		game.events.emit( 'trace:change', { level, previous, escaped } );
 
 	}
 
+	/** See settle(). */
+	let calmUntil = - 1, calmAt = 5;
 	function levelOf( p ) { let l = 0; while ( l < 5 && p >= LEVELS[ l + 1 ] ) l ++; return l; }
 
 	function stopCooldown() {
@@ -101,8 +109,10 @@ export function createTrace( game ) {
 		// A mission that holds the level decides how hard the fight is: every pursuer shot would otherwise lead straight to level 5
 		// with no way back down while the mission lasts.
 		if ( minimum > 0 ) cap = Math.min( cap, minimum );
+		if ( game.time < calmUntil ) cap = Math.min( cap, calmAt );
 		points = cap < 5 ? Math.max( points, Math.min( points + heat, LEVELS[ cap + 1 ] - 1 ) ) : Math.min( LEVELS[ 6 ], points + heat );
 		stopCooldown();
+		if ( levelOf( points ) > 0 || minimum > 0 ) reason = kind;
 		apply( Math.max( minimum, levelOf( points ) ) );
 		game.systems.enforcers.alert?.( x, z );
 
@@ -148,6 +158,8 @@ export function createTrace( game ) {
 		/** An enforcer sees the player right now. */
 		get seen() { return game.systems.enforcers.seen === true; },
 		get minimum() { return minimum; },
+		/** Kind of the last crime that counted ('gunfire', 'killGuard', ...), 'mission', 'alarm', or null at level 0. */
+		get reason() { return level > 0 ? reason : null; },
 		/** 0..1 while a guard holds on to the player (HUD). */
 		get arrest() { return bustShow > 0 ? 1 : bust / BUST_TIME; },
 
@@ -158,11 +170,15 @@ export function createTrace( game ) {
 
 			n = clamp( Math.round( n ), minimum, 5 );
 			points = LEVELS[ n ];
+			if ( n > level ) reason = minimum > 0 ? 'mission' : 'alarm';
 			stopCooldown();
 			apply( n );
 			if ( n > 0 ) game.systems.enforcers.alert?.( game.player.x, game.player.z );
 
 		},
+
+		/** Missions: brings the level down to n, and for `seconds` no crime leads higher (what still burns and falls belongs to what is over). */
+		settle( n, seconds ) { calmAt = n; calmUntil = game.time + seconds; if ( level > n ) api.setLevel( n ); },
 
 		/** Wipes the trace (scrub booth). With a mission minimum it only falls back to that. */
 		clear() { api.setLevel( minimum ); },
@@ -221,7 +237,7 @@ export function createTrace( game ) {
 				if ( speed < 3 || c === player() || ! playersCar( vehicle ) ) return;
 				if ( game.time - ( assaulted.get( c ) ?? - 100 ) < 3 ) return;
 				assaulted.set( c, game.time );
-				detect( isGuard( c ) ? 'assaultGuard' : 'hitrun', c.x, c.z, capFor( c ) );
+				detect( isGuard( c ) ? 'assaultGuard' : 'hitrun', c.x, c.z, Math.min( RAM_CAP, capFor( c ) ) );
 
 			} );
 			events.on( 'vehicle:jacked', ( { vehicle, by } ) => { if ( by === player() ) detect( 'carjack', vehicle.x, vehicle.z ); } );
@@ -235,7 +251,7 @@ export function createTrace( game ) {
 				patrolHitAt = game.time;
 				// velocities are already resolved: whoever still moves towards the other one more did the ramming
 				const dx = other.x - vehicle.x, dz = other.z - vehicle.z;
-				if ( Math.sin( vehicle.heading ) * dx + Math.cos( vehicle.heading ) * dz > 0 && other.speed < vehicle.speed + 6 ) detect( 'hitPatrol', vehicle.x, vehicle.z );
+				if ( Math.sin( vehicle.heading ) * dx + Math.cos( vehicle.heading ) * dz > 0 && other.speed < vehicle.speed + 6 ) detect( 'hitPatrol', vehicle.x, vehicle.z, RAM_CAP );
 
 			} );
 			events.on( 'vehicle:damage', ( { vehicle, source, kind } ) => {
@@ -265,7 +281,7 @@ export function createTrace( game ) {
 				if ( ( cooldown.remaining -= dt ) > 0 ) return;
 				points = LEVELS[ minimum ];
 				stopCooldown();
-				apply( minimum );
+				apply( minimum, true );
 
 			} else if ( unseen > UNSEEN ) {
 
@@ -282,7 +298,7 @@ export function createTrace( game ) {
 		reset() {
 
 			points = level = minimum = unseen = bust = bustShow = 0;
-			gunfireAt = patrolHitAt = - 10;
+			gunfireAt = patrolHitAt = - 10; calmUntil = - 1; reason = null;
 			assaulted = new WeakMap();
 			cooldown.active = false; cooldown.remaining = cooldown.total = 0;
 

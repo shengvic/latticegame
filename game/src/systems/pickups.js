@@ -1,4 +1,4 @@
-import { InstancedMesh, Matrix4, DynamicDrawUsage, Group } from 'three/webgpu';
+import { InstancedMesh, Matrix4, StreamDrawUsage, Group } from 'three/webgpu';
 import { createPickupModels, PICKUP_KINDS } from './pickup-models.js';
 import { money, CLIP, MAX_RESERVE } from './economy.js';
 
@@ -94,7 +94,7 @@ export function createPickups( game ) {
 			for ( const kind of PICKUP_KINDS ) {
 
 				const m = new InstancedMesh( models[ kind ].geometry, models[ kind ].material, CAPACITY );
-				m.instanceMatrix.setUsage( DynamicDrawUsage );
+				m.instanceMatrix.setUsage( StreamDrawUsage ); // three.js uploads "dynamic" ones again on every draw
 				m.name = 'pickup_' + kind; m.frustumCulled = false; m.matrixAutoUpdate = false;
 				// one hidden instance under the ground, so the boot compile covers the material
 				m.count = 1; m.setMatrixAt( 0, _m.makeTranslation( 0, - 60, 0 ) );

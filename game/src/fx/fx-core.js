@@ -1,6 +1,6 @@
-import { InstancedBufferGeometry, InstancedInterleavedBuffer, InterleavedBufferAttribute, BufferAttribute, DataTexture, RGBAFormat, UnsignedByteType, LinearFilter, LinearMipmapLinearFilter, ClampToEdgeWrapping, MeshBasicNodeMaterial, Mesh, CustomBlending, AddEquation, OneFactor, OneMinusSrcAlphaFactor, DoubleSide, Color, Vector2 } from 'three/webgpu';
-import { uniform, vec2, vec3, vec4, float, exp, max, mix, smoothstep, normalize, cameraPosition, texture } from 'three/tsl';
-import { U, skyGradient, getLightMap, LIGHT_MAP_HALF } from '../world/tsl/common.js';
+import { InstancedBufferGeometry, InstancedInterleavedBuffer, InterleavedBufferAttribute, BufferAttribute, DataTexture, RGBAFormat, UnsignedByteType, LinearFilter, LinearMipmapLinearFilter, ClampToEdgeWrapping, MeshBasicNodeMaterial, Mesh, CustomBlending, AddEquation, OneFactor, OneMinusSrcAlphaFactor, DoubleSide, Color, Vector2, Vector4 } from 'three/webgpu';
+import { uniform, vec2, vec3, vec4, float, max, mix, smoothstep, texture } from 'three/tsl';
+import { U, airAt, getLightMap, LIGHT_MAP_HALF } from '../world/tsl/common.js';
 import { RNG } from '../core/rng.js';
 
 /**
@@ -13,14 +13,37 @@ export const FX = {
 	/** Reflected light for a white diffuse surface, so smoke and dust sit in the scene by day and by night. */
 	ambient: uniform( new Color( 0.5, 0.5, 0.5 ) ),
 	/** Wind in m/s on the ground plane. */
-	wind: uniform( new Vector2( 0.5, 0.2 ) )
+	wind: uniform( new Vector2( 0.5, 0.2 ) ),
+	/** The strongest flash of the moment, so that smoke, dust and rain take its light: position + reach in metres, colour times strength. */
+	blastAt: uniform( new Vector4( 0, - 1000, 0, 1 ) ),
+	blast: uniform( new Color( 0, 0, 0 ) )
 };
+
+/** Light of FX.blast at a point of the air (vertex stage). */
+export const blastLight = ( p ) => { const d = p.sub( FX.blastAt.xyz ), k = max( float( 1 ).sub( d.dot( d ).div( FX.blastAt.w.mul( FX.blastAt.w ) ) ), 0 ); return FX.blast.mul( k.mul( k ) ); };
 
 /** Visual randomness only: does not disturb game.rng, so effects never change gameplay. */
 export const rng = new RNG( 0x10057 );
 export const rand = ( a, b ) => a + ( b - a ) * rng.next();
 /** -1..1 */
 export const srand = () => rng.next() * 2 - 1;
+
+/**
+ * Options of the next particles.emit(), as numbers in one typed array: read from an object every fraction would be boxed anew. Effects of
+ * this folder fill it with opt() and pass on what that returns; everybody else hands emit() a plain object.
+ */
+export const OPT = new Float64Array( 9 ), OPT_COUNT = 0, OPT_DX = 1, OPT_DY = 2, OPT_DZ = 3, OPT_SPREAD = 4, OPT_SCALE = 5, OPT_LIFE = 6, OPT_ALPHA = 7, OPT_FLOOR = 8;
+/** What opt() returns: says that OPT is filled in, and carries the colour. */
+export const READY = { color: null };
+/** Sets every option, so nothing leaks between two calls. NaN: the ground under the point. */
+export const opt = ( count, dx = 0, dy = 0, dz = 0, spread = 1, scale = 1, color = null ) => {
+
+	OPT[ OPT_COUNT ] = count; OPT[ OPT_DX ] = dx; OPT[ OPT_DY ] = dy; OPT[ OPT_DZ ] = dz; OPT[ OPT_SPREAD ] = spread; OPT[ OPT_SCALE ] = scale;
+	OPT[ OPT_LIFE ] = OPT[ OPT_ALPHA ] = 1; OPT[ OPT_FLOOR ] = NaN;
+	READY.color = color;
+	return READY;
+
+};
 
 /** Glitch motif, linear HDR values. */
 export const PRISM = [ [ 0.1, 1.25, 1.1 ], [ 1.35, 0.14, 0.62 ], [ 1.5, 0.85, 0.2 ] ];
@@ -38,9 +61,13 @@ export function toRGB( color ) {
 
 }
 
+/** How long a slot counts as alive after its time, s: the shader compares in single precision. */
+export const GRACE = 0.05;
+
 /**
- * Fixed-size instance storage split into independent ring segments. alloc() hands out the oldest slot of a segment, so the cost of an
- * effect is bounded whatever gameplay asks for. flush() uploads only what was written.
+ * Fixed-size instance storage split into independent ring segments, so the cost of an effect is bounded whatever gameplay asks for. alloc()
+ * prefers low slots that are free again and replaces the oldest instance when a segment is full; show() draws up to the last living slot and
+ * nothing at all when everything is dead. flush() uploads only what was written.
  */
 export class InstanceRing {
 
@@ -53,20 +80,32 @@ export class InstanceRing {
 		this.array = new Float32Array( this.capacity * this.stride );
 		this.buffer = new InstancedInterleavedBuffer( this.array, this.stride );
 		this.attributes = names.map( ( n, i ) => [ n, new InterleavedBufferAttribute( this.buffer, 4, i * 4 ) ] );
-		/** FX time at which the last written instance dies; see show(). */
-		this.until = - 1;
+		/** FX time at which each slot is free again; Infinity until keep() is told. */
+		this.death = new Float64Array( this.capacity );
+		/** Slot that alloc() handed out last. */
+		this.last = 0;
 		let first = 0;
-		this.segments = segments.map( ( size ) => { const s = { first, size, limit: size, cursor: 0, lo: Infinity, hi: - 1, range: { start: 0, count: 0 } }; first += size; return s; } );
+		// `top`: slots of the segment that are drawn, everything from there on is dead
+		this.segments = segments.map( ( size ) => { const s = { first, size, limit: size, cursor: 0, top: 0, lo: Infinity, hi: - 1, range: { start: 0, count: 0 } }; first += size; return s; } );
 		this.clear();
 
 	}
 
-	/** @returns {number} array offset of the slot to fill */
+	/** @returns {number} array offset of the slot to fill; tell keep() how long it lives */
 	alloc( segment = 0 ) {
 
-		const s = this.segments[ segment ];
-		if ( s.cursor >= s.limit ) s.cursor = 0;
-		const i = s.first + s.cursor ++;
+		const s = this.segments[ segment ], d = this.death, now = FX.time.value, first = s.first;
+		let c = s.cursor;
+		// at the end of the living part: start over from the bottom before the part grows
+		if ( c >= s.top && d[ first ] <= now ) c = 0;
+		for ( let k = 0; k < 8 && c < s.top && d[ first + c ] > now; k ++ ) c ++;
+		if ( c < s.top && d[ first + c ] > now ) c = s.top;
+		if ( c >= s.limit ) c = s.cursor < s.limit ? s.cursor : 0; // full
+		s.cursor = c + 1;
+		if ( c >= s.top ) s.top = c + 1;
+		const i = first + c;
+		d[ i ] = Infinity;
+		this.last = i;
 		this.touch( i, s );
 		return i * this.stride;
 
@@ -74,13 +113,15 @@ export class InstanceRing {
 
 	touch( i, s = this.segments[ 0 ] ) { if ( i < s.lo ) s.lo = i; if ( i > s.hi ) s.hi = i; }
 
-	/** Restricts a segment to its first `n` slots (quality presets); the rest is switched off. */
+	/** Restricts a segment to `n` slots (quality presets). The segments close up, so a change empties the ring. */
 	setLimit( segment, n ) {
 
-		const s = this.segments[ segment ];
-		s.limit = Math.max( 1, Math.min( s.size, n ) );
-		this.array.fill( - 1e4, ( s.first + s.limit ) * this.stride, ( s.first + s.size ) * this.stride );
-		this.touch( s.first, s ); this.touch( s.first + s.size - 1, s );
+		const s = this.segments[ segment ], limit = Math.max( 1, Math.min( s.size, n ) );
+		if ( limit === s.limit ) return;
+		s.limit = limit;
+		let first = 0;
+		for ( const q of this.segments ) { q.first = first; first += q.limit; }
+		this.clear();
 
 	}
 
@@ -88,23 +129,44 @@ export class InstanceRing {
 	clear() {
 
 		this.array.fill( - 1e4 );
-		this.until = - 1;
-		for ( const s of this.segments ) { s.cursor = 0; s.lo = s.first; s.hi = s.first + s.size - 1; }
+		this.death.fill( - Infinity );
+		for ( const s of this.segments ) { s.cursor = s.top = 0; s.lo = s.first; s.hi = s.first + s.limit - 1; }
 
 	}
 
-	/** Notes that something written now lives for `life` seconds. */
-	keep( life ) { const t = FX.time.value + life; if ( t > this.until ) this.until = t; }
+	/** The slot of the last alloc() lives for `life` seconds. */
+	keep( life ) { this.death[ this.last ] = FX.time.value + life + GRACE; }
 
-	/** Skips the draw call while nothing is alive. `warm` draws anyway, so that shaders are compiled behind the menu. */
-	show( mesh, warm ) { mesh.geometry.instanceCount = warm || FX.time.value <= this.until ? this.capacity : 0; }
+	/** For owners that choose their slots themselves (first segment only): slot i lives until `time`. */
+	hold( i, time ) { const s = this.segments[ 0 ]; this.death[ i ] = time + GRACE; if ( i >= s.top ) s.top = i + 1; this.touch( i, s ); }
+
+	/** Instances to draw: up to the last living one. */
+	living() {
+
+		const d = this.death, now = FX.time.value;
+		let n = 0;
+		for ( let k = 0; k < this.segments.length; k ++ ) {
+
+			const s = this.segments[ k ];
+			while ( s.top > 0 && d[ s.first + s.top - 1 ] <= now ) s.top --;
+			if ( s.cursor > s.top ) s.cursor = s.top;
+			if ( s.top > 0 ) n = s.first + s.top;
+
+		}
+
+		return n;
+
+	}
+
+	/** No draw call while nothing is alive. `warm`: one (dead) instance anyway, so that shaders are compiled before they are needed. */
+	show( mesh, warm ) { const n = this.living(); showInstances( mesh, warm && n === 0 ? 1 : n ); }
 
 	/** Moves all time stamps back by `d` seconds when the FX clock is rebased. */
 	shiftTime( d ) {
 
 		for ( let i = 0; i < this.array.length; i += this.stride ) for ( let k = 0; k < this.times.length; k ++ ) if ( this.array[ i + this.times[ k ] ] > - 9e3 ) this.array[ i + this.times[ k ] ] -= d;
-		for ( const s of this.segments ) { s.lo = s.first; s.hi = s.first + s.size - 1; }
-		this.until -= d;
+		for ( let i = 0; i < this.capacity; i ++ ) this.death[ i ] -= d;
+		for ( const s of this.segments ) { s.lo = s.first; s.hi = s.first + s.limit - 1; }
 
 	}
 
@@ -129,7 +191,10 @@ export class InstanceRing {
 
 }
 
-/** Instanced mesh around an InstanceRing. `base` = { position, uv?, normal?, part?, index } plain arrays. Never culled, never lit, always in the scene. */
+/** Draws `n` instances; with none the object is skipped altogether. Neither changes a pipeline. */
+export function showInstances( mesh, n ) { mesh.visible = n > 0; mesh.geometry.instanceCount = n; }
+
+/** Instanced mesh around an InstanceRing. `base` = { position, uv?, normal?, part?, index } plain arrays. Never culled, never lit, always in the scene. Starts with one dead instance for the warm-up. */
 export function createInstancedMesh( name, base, ring, material, renderOrder ) {
 
 	const g = new InstancedBufferGeometry();
@@ -139,7 +204,7 @@ export function createInstancedMesh( name, base, ring, material, renderOrder ) {
 	if ( base.part ) g.setAttribute( 'aPart', new BufferAttribute( new Float32Array( base.part ), 1 ) );
 	g.setIndex( new BufferAttribute( new Uint16Array( base.index ), 1 ) );
 	for ( const [ n, a ] of ring.attributes ) g.setAttribute( n, a );
-	g.instanceCount = ring.capacity;
+	g.instanceCount = 1;
 	const mesh = new Mesh( g, material );
 	mesh.name = name; mesh.frustumCulled = false; mesh.matrixAutoUpdate = false; mesh.renderOrder = renderOrder;
 	mesh.castShadow = mesh.receiveShadow = false;
@@ -154,22 +219,17 @@ export const QUAD = { position: [ - 0.5, - 0.5, 0, 0.5, - 0.5, 0, 0.5, 0.5, 0, -
 export function createFxMaterial( name, opts = {} ) {
 
 	return new MeshBasicNodeMaterial( {
-		name, transparent: true, depthWrite: false, side: DoubleSide, fog: false,
+		name, transparent: true, depthWrite: false, side: DoubleSide, forceSinglePass: true, fog: false, // one pass: otherwise three.js draws back and front faces one after the other
 		blending: CustomBlending, blendEquation: AddEquation, blendSrc: OneFactor, blendDst: OneMinusSrcAlphaFactor, ...opts
 	} );
 
 }
 
-/** vec4( fog colour, fog amount ) at a world position; same formula as environment.js, cheap enough for the vertex stage. */
-export const fogAt = ( p ) => {
-
-	const to = p.sub( cameraPosition ).toVar();
-	const dist = max( to.length(), 0.01 ).toVar();
-	const dir = to.div( dist );
-	const d = dist.mul( U.fogDensity ).mul( smoothstep( 400, 0, p.y ).mul( 0.55 ).add( 0.45 ) );
-	return vec4( skyGradient( normalize( vec3( dir.x, max( dir.y, 0.015 ), dir.z ) ) ), float( 1 ).sub( exp( d.mul( d ).negate() ) ) );
-
-};
+/**
+ * vec4( colour of the air, amount of it ) at a world position, for the vertex stage: the air the buildings stand in, so smoke and halos
+ * fade at the same rate as the wall behind them. On low this is the plain distance fog.
+ */
+export const fogAt = airAt;
 
 /** Premultiplied output with fog. `a` = coverage 0..1, `add` = 0 alpha blended .. 1 additive. */
 export const fxOutput = ( rgb, a, add, fogValue ) => {

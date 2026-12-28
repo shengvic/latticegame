@@ -43,6 +43,7 @@ export const EVENTS = {
 	'player:wasted': '{ source }',
 	'player:caught': '{}',
 	'player:weapon': '{ id }',
+	'player:style': '{ kind: nearmiss|drift|air, amount 0..1, x, z } something daring that worked',
 	// --- UI hooks
 	'prompt:set': '{ id, key, text } show an interaction prompt',
 	'prompt:clear': '{ id }',
@@ -50,10 +51,11 @@ export const EVENTS = {
 	'subtitle': '{ speaker, text, seconds }',
 	// --- pursuit
 	'crime': '{ kind, x, z, severity, witnesses }',
-	'trace:change': '{ level, previous }',
+	'trace:change': '{ level, previous, escaped } escaped: the player stayed out of sight until it was over',
 	'trace:cooldown': '{ active, remaining, total }',
+	'seam:open': '{ x, y, z, heading, seconds, kind } a seam tears open there, facing `heading`, fully open after `seconds`; a Weaver steps out of it',
 	// --- combat / fx
-	'weapon:fire': '{ shooter, weapon, from, to, hit }',
+	'weapon:fire': '{ shooter, weapon, from, to, hit, pellet, head } head: the player hit a head',
 	'weapon:reload': '{ shooter, weapon }',
 	'explosion': '{ x, y, z, radius, source }',
 	'ability:start': '{ id }',

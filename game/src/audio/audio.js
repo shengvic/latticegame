@@ -19,7 +19,7 @@ export function createAudio( game ) {
 
 	const bank = new Bank( game.assets ), listener = new Listener();
 	let ctx = null, mixer = null, voices = null, vehicles = null, music = null, city = null, rain = null;
-	let dead = false, overclock = false, meter = null, meterData = null;
+	let dead = false, overclock = false, meter = null, meterData = null, beatAt = 0;
 
 	const live = () => ! dead && ctx !== null && ctx.state === 'running';
 	const place = { x: 0, y: 0, z: 0, volume: 1, rate: 1 };
@@ -120,14 +120,19 @@ export function createAudio( game ) {
 		game.events.on( 'ability:end', ( { id } = {} ) => { if ( id === 'overclock' ) setOverclock( false ); } );
 
 		// --- combat
-		on( 'weapon:fire', ( { shooter, weapon, from, hit, pellet } ) => {
+		on( 'weapon:fire', ( { shooter, weapon, from, to, hit, pellet, head } ) => {
 
+			// a tick for every shot that finds somebody, a brighter one for the head
+			if ( weapon !== 'fists' && isPlayer( shooter ) && hit?.kind === 'character' && playing() ) ui( head ? 'syn_head' : 'syn_hit', hit.entity?.dead ? 0.4 : 1 );
 			if ( pellet > 0 ) return;
 			const id = WEAPONS[ weapon ] ?? 'sfx_pistol', mine = isPlayer( shooter );
 			const x = from?.x ?? shooter?.x ?? game.player.x, z = from?.z ?? shooter?.z ?? game.player.z, y = from?.y ?? 1.3;
 			if ( id === 'sfx_punch' && ! hit ) { inWorld( id, x, y, z, 0.3, 1.5 ); return; } // only air
 			inWorld( id, x, y, z, mine ? 1 : 0.85 );
-			if ( mine && id !== 'sfx_punch' ) mixer.duck( 0.7, 0.12, 0.4 );
+			if ( id === 'sfx_punch' ) return;
+			// guns come through the music: the player's own clearly, those close by a little
+			if ( mine ) mixer.duck( 0.55, 0.15, 0.45 );
+			else { passing( from, to, hit ); if ( Math.abs( x - game.player.x ) + Math.abs( z - game.player.z ) < 50 ) mixer.duck( 0.75, 0.12, 0.4 ); }
 
 		} );
 		on( 'weapon:reload', ( { shooter } ) => inWorld( 'sfx_reload', shooter?.x ?? game.player.x, 1.2, shooter?.z ?? game.player.z ) );
@@ -139,6 +144,9 @@ export function createAudio( game ) {
 		} );
 		on( 'character:derez', ( { character, x, y, z } ) => inWorld( 'sfx_derez', x ?? character?.x, y ?? 1, z ?? character?.z, 1, character?.kind === 'char_weaver' ? 0.8 : 1 ) );
 		on( 'character:damage', ( { character, amount } ) => { if ( isPlayer( character ) && playing() ) { voices.play( 'sfx_hit', flat( clamp( 0.5 + ( amount ?? 10 ) / 40, 0.5, 1.1 ) ) ); } } );
+		on( 'character:die', ( { character, source } ) => { if ( isPlayer( source ) && ! isPlayer( character ) && playing() ) ui( 'syn_kill', character.owner === 'enforcer' || character.missionGuard ? 1 : 0.5, character.kind === 'char_weaver' ? 0.75 : 1 ); } );
+		on( 'seam:open', ( { x, y, z, seconds } ) => { if ( inWorld( 'syn_seam', x, ( y ?? 0 ) + 1.2, z, 1, 1.25 / Math.max( 0.5, seconds ?? 1.25 ) ) ) mixer.duck( 0.5, 1.2, 0.8 ); } );
+		on( 'player:style', ( { kind, x, z } ) => { if ( kind === 'nearmiss' ) inWorld( 'syn_whiz', x, 1, z, 1.4, 0.5 ); } );
 		on( 'player:wasted', () => ui( 'sfx_glitch', 1, 0.55 ) );
 		on( 'player:caught', () => ui( 'sfx_glitch', 1, 0.7 ) );
 
@@ -175,11 +183,11 @@ export function createAudio( game ) {
 		// --- progress. Silent while a game is being set up or loaded.
 		on( 'pickup:collect', ( { kind } ) => { if ( playing() ) ui( kind === 'shard' ? 'sfx_glitch' : 'sfx_pickup' ); } );
 		on( 'cash:change', ( { delta } ) => { if ( playing() && delta !== 0 ) ui( 'sfx_cash', delta < 0 ? 0.7 : 1, delta < 0 ? 0.9 : 1 ); } );
-		on( 'trace:change', ( { level, previous } ) => {
+		on( 'trace:change', ( { level, previous, escaped } ) => {
 
 			if ( ! playing() ) return;
-			if ( level > ( previous ?? 0 ) ) ui( 'sfx_trace_up', 0.75 + level * 0.05, 0.94 + level * 0.03 );
-			else if ( level === 0 && previous > 0 ) ui( 'sfx_trace_clear' );
+			if ( level > ( previous ?? 0 ) ) { ui( 'sfx_trace_up', 0.75 + level * 0.05, 0.94 + level * 0.03 ); ui( 'syn_level', 0.45 + level * 0.12, 1.12 - level * 0.05 ); mixer.duck( 0.45, 0.6, 0.8 ); }
+			else if ( level === 0 && previous > 0 ) { ui( 'sfx_trace_clear', escaped ? 0.7 : 1 ); if ( escaped ) ui( 'syn_escape' ); }
 
 		} );
 		on( 'mission:start', () => { ui( 'sfx_mission_start' ); mixer.duck( 0.4, 1.4, 1 ); } );
@@ -192,6 +200,33 @@ export function createAudio( game ) {
 		} );
 		on( 'ability:end', ( { id } ) => { if ( id === 'overclock' ) ui( 'sfx_overclock_out' ); } );
 		on( 'sfx', ( p ) => { if ( p.id ) api.play( p.id, p ); } );
+
+	}
+
+	/** A shot that misses the player's head by less than two metres is heard going past. */
+	function passing( from, to, hit ) {
+
+		const c = game.player.character;
+		if ( ! from || ! to || ! c || c.dead || hit?.entity === c || ( c.vehicle && ! c.vehicle.def.open ) ) return;
+		const dx = to.x - from.x, dy = to.y - from.y, dz = to.z - from.z, l2 = dx * dx + dy * dy + dz * dz;
+		if ( l2 < 1 ) return;
+		const t = ( ( c.x - from.x ) * dx + ( c.y + 1.5 - from.y ) * dy + ( c.z - from.z ) * dz ) / l2;
+		if ( t < 0.05 || t > 1 ) return;
+		const x = from.x + dx * t, y = from.y + dy * t, z = from.z + dz * t, d = Math.sqrt( ( x - c.x ) ** 2 + ( y - c.y - 1.5 ) ** 2 + ( z - c.z ) ** 2 );
+		if ( d < 2 ) inWorld( 'syn_whiz', x, y, z, 1.25 - d * 0.35 );
+
+	}
+
+	/** The heart is heard while health is low, faster the less there is. */
+	function heartbeat() {
+
+		const c = game.player?.character;
+		if ( ! c || c.dead || c.health <= 0 || c.health / c.maxHealth > 0.3 ) { beatAt = 0; return; }
+		const now = ctx.currentTime;
+		if ( now < beatAt ) return;
+		const k = c.health / c.maxHealth / 0.3;
+		beatAt = now + 0.62 + 0.4 * k;
+		ui( 'syn_heart', 1 - 0.4 * k );
 
 	}
 
@@ -249,7 +284,7 @@ export function createAudio( game ) {
 
 				listener.update( game.render.camera, game.player.vehicle ?? game.player.character );
 				voices.update();
-				if ( playing() ) vehicles.update( dt );
+				if ( playing() ) { vehicles.update( dt ); heartbeat(); }
 				ambience();
 				music.update();
 

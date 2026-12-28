@@ -29,9 +29,19 @@ export class Entities {
 		e.id = this._nextId ++;
 		this.byId.set( e.id, e );
 		( e.type === 'vehicle' ? this.vehicles : this.characters ).push( e );
-		if ( e.type === 'vehicle' ) this.game.render.scene.add( e.group );
+		if ( e.type === 'vehicle' ) this._show( e );
 		this.game.events.emit( 'entity:add', { entity: e } );
 		return e;
+
+	}
+
+	/** The group of a vehicle is in the scene only while something hangs on it: three.js visits every object twice per frame. */
+	_show( { group } ) {
+
+		const { scene } = this.game.render;
+		if ( group.children.length ) scene.add( group );
+		group.addEventListener( 'childadded', () => { if ( ! group.parent ) scene.add( group ); } );
+		group.addEventListener( 'childremoved', () => { if ( ! group.children.length ) group.removeFromParent(); } );
 
 	}
 

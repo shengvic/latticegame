@@ -1,5 +1,5 @@
 import { clamp } from '../core/math.js';
-import { PursuitNav } from './enforcer-nav.js';
+import { PursuitNav, hypot } from './enforcer-nav.js';
 import { Guard, Weaver } from './enforcer-foot.js';
 import { Suv } from './enforcer-suv.js';
 
@@ -16,6 +16,13 @@ const WEAVER_HEALTH = 260;
 const FOOT_MIN = 58, FOOT_MAX = 105, CAR_MIN = 65, CAR_MAX = 125, FOOT_LOST = 135, CAR_LOST = 170;
 /** On a straight road nothing is ever hidden; this far away a parked SUV is a few pixels in the haze. */
 const FAR_BLOCK = 230;
+/**
+ * Weavers come through seams: SEAM_TIME seconds after 'seam:open' the Weaver steps out, SEAM_MIN to SEAM_MAX metres in front of
+ * where the player will then be. One that finds the player closer than SEAM_CLEAR stays shut.
+ */
+const SEAM_TIME = 1.25, SEAM_MIN = 13, SEAM_MAX = 28, SEAM_CLEAR = 6;
+/** Seconds between two seams, and after a Weaver was beaten: a won fight buys a breath. */
+const SEAM_GAP = 1.6, WEAVER_REST = 9;
 
 /** Guards on foot, patrol SUVs, roadblocks and Weavers that answer to game.systems.trace.level. */
 export function createEnforcers( game ) {
@@ -30,9 +37,15 @@ export function createEnforcers( game ) {
 		kx: 0, kz: 0, knownAge: 999,
 		/** game.time from which the next guard may start a burst. */
 		nextBurst: 0,
+		/** game.time of the last burst at the player: the first one after a pause goes wide, as a warning. */
+		threatAt: - 100,
 		clearPath, noise
 	};
 	const suvs = [], list = [], wrecks = [];
+	/** Seams that are tearing open; a Weaver comes out of each when `t` is up. */
+	const seams = [ 0, 1, 2, 3 ].map( () => ( { on: false, x: 0, y: 0, z: 0, heading: 0, t: 0 } ) );
+	const seamEvent = { x: 0, y: 0, z: 0, heading: 0, seconds: SEAM_TIME, kind: 'weaver' };
+	let weaverT = 0, seamMiss = 0;
 	let hotUntil = - 1, noiseAt = - 10, noiseX = 0, noiseZ = 0, spawnT = 0, roadT = 0, walkT = 0, blockT = 0, fastT = 0, seenT = 0, tidyT = 0;
 	/** Until then no replacement for SUVs the player has outrun: a gap that was earned stays open for a while. */
 	let carT = 0;
@@ -48,7 +61,7 @@ export function createEnforcers( game ) {
 	/** Straight way on the ground without buildings, low walls or water. */
 	function clearPath( x0, z0, x1, z1 ) {
 
-		const dx = x1 - x0, dz = z1 - z0, l = Math.hypot( dx, dz );
+		const dx = x1 - x0, dz = z1 - z0, l = hypot( dx, dz );
 		if ( l < 0.1 ) return true;
 		from.x = x0; from.z = z0; dir.x = dx / l; dir.z = dz / l;
 		return game.physics.raycast( from, dir, l, pathOpts ) === null;
@@ -56,14 +69,14 @@ export function createEnforcers( game ) {
 	}
 
 	/** Shots by the player within earshot of (x, z) during the last second. */
-	function noise( x, z ) { return game.time - noiseAt < 1 && Math.hypot( noiseX - x, noiseZ - z ) < 42; }
+	function noise( x, z ) { return game.time - noiseAt < 1 && hypot( noiseX - x, noiseZ - z ) < 42; }
 
 	/** Could the player see something `h` metres tall at (x, z) on the screen (or right behind the back)? */
 	function visible( x, z, h = 1.8, wide = 0 ) {
 
-		const cam = game.render.camera, e = cam.matrixWorld.elements, dx = x - cam.position.x, dz = z - cam.position.z, d = Math.hypot( dx, dz );
+		const cam = game.render.camera, e = cam.matrixWorld.elements, dx = x - cam.position.x, dz = z - cam.position.z, d = hypot( dx, dz );
 		if ( d < 14 ) return true;
-		const fl = Math.hypot( e[ 8 ], e[ 10 ] ) || 1, c = ( - e[ 8 ] * dx - e[ 10 ] * dz ) / ( fl * d );
+		const fl = hypot( e[ 8 ], e[ 10 ] ) || 1, c = ( - e[ 8 ] * dx - e[ 10 ] * dz ) / ( fl * d );
 		const half = Math.atan( Math.tan( cam.fov * Math.PI / 360 ) * cam.aspect ) + 0.14;
 		if ( c < Math.cos( Math.min( 3, half ) ) ) return false;
 		camP.x = cam.position.x; camP.y = cam.position.y; camP.z = cam.position.z;
@@ -101,12 +114,11 @@ export function createEnforcers( game ) {
 		P.level = game.systems.trace.level;
 		P.alive = ! c.dead && ! c.removed;
 		P.tx = c.x; P.tz = c.z; P.v = v;
-		P.tvx = v ? v.vx : c.vx; P.tvz = v ? v.vz : c.vz; P.tspeed = Math.hypot( P.tvx, P.tvz );
+		P.tvx = v ? v.vx : c.vx; P.tvz = v ? v.vz : c.vz; P.tspeed = hypot( P.tvx, P.tvz );
 		P.targetEye.x = c.x; P.targetEye.z = c.z; P.targetEye.y = v ? ( v.def.open ? 1.35 : 1.15 ) : c.y + 1.45;
 		P.unarmed = game.systems.combat.weapon === 'fists'; P.health = c.health;
 		P.hot = game.time < hotUntil;
 		P.mayShoot = P.alive && ! c.invulnerable && ( game.systems.trace.arrest ?? 0 ) < 1;
-		P.road = game.world.city.roadAt( c.x, c.z )?.type ?? null;
 		if ( P.level >= 0 ) for ( let i = 0; i < P.units.length; i ++ ) if ( P.units[ i ].sees && ! P.units[ i ].leaving ) seenT = 0.3;
 		for ( let i = 0; i < suvs.length; i ++ ) if ( suvs[ i ].sees && ! suvs[ i ].leaving ) seenT = 0.3;
 		seenT -= dt;
@@ -147,21 +159,77 @@ export function createEnforcers( game ) {
 		for ( let k = 0; k < 3; k ++ ) {
 
 			const n = world.city.randomWalkNode( rng, P.kx, P.kz, FOOT_RING );
-			if ( ! n || Math.hypot( n.x - P.tx, n.z - P.tz ) < 45 || ! physics.isFree( n.x, n.z, 0.6 ) || ! hidden( n.x, n.z, kind === 'weaver' ? 2.1 : 1.8, 0, strict ) ) continue;
+			if ( ! n || hypot( n.x - P.tx, n.z - P.tz ) < 45 || ! physics.isFree( n.x, n.z, 0.6 ) || ! hidden( n.x, n.z, kind === 'weaver' ? 2.1 : 1.8, 0, strict ) ) continue;
 			const h = Math.atan2( P.kx - n.x, P.kz - n.z ), R = RESPONSE[ P.level ];
-			if ( kind === 'weaver' ) {
-
-				const c = game.entities.spawnCharacter( 'char_weaver', n, h, { faction: 'weaver', health: WEAVER_HEALTH } );
-				c.owner = 'enforcer';
-				P.units.push( new Weaver( P, c ) );
-				game.systems.pedestrians.alarm?.( n.x, n.z, 18, 'weaver' );
-
-			} else makeGuard( n.x, n.z, h, armFor( P.level, P.units.length ), R.armor );
+			if ( kind === 'weaver' ) makeWeaver( n, h ); else makeGuard( n.x, n.z, h, armFor( P.level, P.units.length ), R.armor );
 			return true;
 
 		}
 
 		return false;
+
+	}
+
+	function makeWeaver( at, heading ) {
+
+		const c = game.entities.spawnCharacter( 'char_weaver', at, heading, { faction: 'weaver', health: WEAVER_HEALTH } );
+		c.owner = 'enforcer';
+		const u = new Weaver( P, c );
+		P.units.push( u );
+		game.systems.pedestrians.alarm?.( at.x, at.z, 18, 'weaver' );
+		return u;
+
+	}
+
+	// ---- seams -------------------------------------------------------------------------------------------------
+
+	/** Looks for open ground in front of the player and lets the weave tear there. @returns {boolean} */
+	function openSeam() {
+
+		const { rng, physics } = game, s = seams.find( isShut );
+		if ( ! s ) return false;
+		// where the player will be when it opens, and which way they look
+		const px = P.tx + P.tvx * SEAM_TIME, pz = P.tz + P.tvz * SEAM_TIME, ahead = P.tspeed > 6 ? Math.atan2( P.tvx, P.tvz ) : game.camera.yaw;
+		if ( P.tspeed > 2 && ! clearPath( P.tx, P.tz, px, pz ) ) return false;
+		for ( let k = 0; k < 6; k ++ ) {
+
+			const a = ahead + ( rng.next() - 0.5 ) * 1.3, r = SEAM_MIN + rng.next() * ( SEAM_MAX - SEAM_MIN );
+			const x = px + Math.sin( a ) * r, z = pz + Math.cos( a ) * r;
+			if ( hypot( x - P.tx, z - P.tz ) < SEAM_MIN || ! physics.isFree( x, z, 0.9 ) || ! clearPath( px, pz, x, z ) || busy( x, z ) ) continue;
+			s.on = true; s.x = x; s.z = z; s.t = SEAM_TIME;
+			s.y = game.world.city.groundHeight( x, z );
+			s.heading = Math.atan2( px - x, pz - z );
+			seamEvent.x = x; seamEvent.y = s.y; seamEvent.z = z; seamEvent.heading = s.heading; seamEvent.seconds = SEAM_TIME;
+			game.events.emit( 'seam:open', seamEvent );
+			return true;
+
+		}
+
+		return false;
+
+	}
+
+	/** Another seam, a unit or a vehicle is already there. */
+	function busy( x, z ) {
+
+		for ( let i = 0; i < seams.length; i ++ ) if ( seams[ i ].on && ( seams[ i ].x - x ) ** 2 + ( seams[ i ].z - z ) ** 2 < 25 ) return true;
+		for ( let i = 0; i < P.units.length; i ++ ) if ( ( P.units[ i ].c.x - x ) ** 2 + ( P.units[ i ].c.z - z ) ** 2 < 6 ) return true;
+		return crowded( x, z, 3 );
+
+	}
+
+	function runSeams( dt ) {
+
+		for ( let i = 0; i < seams.length; i ++ ) {
+
+			const s = seams[ i ];
+			if ( ! s.on || ( s.t -= dt ) > 0 ) continue;
+			s.on = false;
+			// the pursuit is over, or the player ran right into it: nobody comes out, the seam closes by itself
+			if ( RESPONSE[ P.level ].weavers === 0 || ! P.alive || hypot( s.x - P.tx, s.z - P.tz ) < SEAM_CLEAR || ! game.physics.isFree( s.x, s.z, 0.5 ) ) continue;
+			makeWeaver( s, s.heading ).emerge = EMERGE;
+
+		}
 
 	}
 
@@ -182,7 +250,7 @@ export function createEnforcers( game ) {
 		for ( let k = 0; k < 3; k ++ ) {
 
 			const q = world.city.randomLanePoint( rng, P.kx, P.kz, CAR_RING );
-			if ( ! q || Math.hypot( q.x - P.tx, q.z - P.tz ) < 50 || q.lane.kind !== 'road' ) continue;
+			if ( ! q || hypot( q.x - P.tx, q.z - P.tz ) < 50 || q.lane.kind !== 'road' ) continue;
 			// a fleeing player is better met from the front or the side
 			if ( P.tspeed > 14 && ( q.x - P.tx ) * P.tvx + ( q.z - P.tz ) * P.tvz < 0 && rng.next() < 0.7 ) continue;
 			if ( ! hidden( q.x, q.z, 1.7, 2, strict ) || crowded( q.x, q.z, 8 ) || ! physics.isFree( q.x, q.z, 1.3 ) ) continue;
@@ -226,7 +294,7 @@ export function createEnforcers( game ) {
 				if ( id < 0 || q === ( d + 2 ) % 4 ) continue;
 				const e = net.edges[ id ];
 				if ( e.length < 34 || rng.next() < 0.35 ) continue;
-				const x = ( e.x0 + e.x1 ) / 2, z = ( e.z0 + e.z1 ) / 2, dist = Math.hypot( x - P.tx, z - P.tz );
+				const x = ( e.x0 + e.x1 ) / 2, z = ( e.z0 + e.z1 ) / 2, dist = hypot( x - P.tx, z - P.tz );
 				if ( dist < 85 || dist > 340 || ( dist < FAR_BLOCK && ! hidden( x, z, 1.7, 3, q !== d ) ) ) continue;
 				const ex = e.axis === 'x' ? 1 : 0, ez = 1 - ex, wide = e.half > 7, cars = wide ? 2 : 1, h = ( ex ? Math.PI / 2 : 0 ) + Math.PI / 2;
 				let free = true;
@@ -280,9 +348,18 @@ export function createEnforcers( game ) {
 
 		}
 
-		for ( const s of suvs ) { if ( s.fixed || s.gone ) continue; if ( s.leaving && P.level > 0 && cars < wantSuvs ) s.leaving = false; if ( s.leaving ) continue; if ( ++ cars > wantSuvs ) s.leaving = true; }
+		for ( const s of suvs ) { if ( s.fixed || s.gone ) continue; if ( s.leaving && P.level > 0 && lullT <= 0 && cars < wantSuvs ) s.leaving = false; if ( s.leaving ) continue; if ( ++ cars > wantSuvs ) s.leaving = true; }
 		if ( spare ) spare.leaving = true;
-		if ( P.level === 0 ) return;
+		if ( lullT > 0 ) lullT -= dt;
+		if ( P.level === 0 || lullT > 0 ) return;
+		for ( let i = 0; i < seams.length; i ++ ) if ( seams[ i ].on ) weavers ++;
+
+		// Weavers do not travel: they come where the player is known to be. In a place without room for a seam they walk in from afar.
+		if ( ( weaverT -= dt ) <= 0 && weavers < wantWeavers && P.knownAge < 1.5 && P.tspeed < 24 && P.alive ) {
+
+			if ( openSeam() ) { weavers ++; weaverT = SEAM_GAP; seamMiss = 0; } else { seamMiss ++; weaverT = 0.15; }
+
+		}
 
 		carT -= dt;
 		if ( ( spawnT -= dt ) > 0 ) return;
@@ -292,21 +369,23 @@ export function createEnforcers( game ) {
 		const strict = tries < 24;
 		if ( carT <= 0 && cars < wantSuvs && guards + 1 < wantGuards + 2 && ( cars === 0 || guards + 2 <= wantGuards + 1 ) ) done = spawnSuv( strict );
 		else if ( guards < wantGuards && P.tspeed < 10 ) done = spawnFoot( 'guard', strict );
-		else if ( weavers < wantWeavers ) done = spawnFoot( 'weaver', strict );
+		else if ( weavers < wantWeavers && seamMiss > 40 ) { done = spawnFoot( 'weaver', strict ); if ( done ) seamMiss = 20; }
 		else wanted = false;
 		tries = done || ! wanted ? 0 : tries + 1;
 		spawnT = done ? 1.1 : wanted ? 0.1 : 0.5;
 
 	}
 
-	let tries = 0;
+	let tries = 0, planT = 0;
+	/** Seconds during which nobody new comes. */
+	let lullT = 0;
 
 	function roadblocks( dt ) {
 
 		if ( block ) {
 
 			block.age += dt;
-			const d = Math.hypot( block.x - P.tx, block.z - P.tz );
+			const d = hypot( block.x - P.tx, block.z - P.tz );
 			if ( ( d > 130 && block.age > 14 || P.level < 3 && d > 60 ) && ! visible( block.x, block.z, 1.7, 3 ) || d > 420 ) clearBlock();
 			return;
 
@@ -332,7 +411,7 @@ export function createEnforcers( game ) {
 		for ( let i = P.units.length - 1; i >= 0; i -- ) {
 
 			const u = P.units[ i ];
-			if ( u.gone ) { if ( ! u.scripted && u.c.dead ) spawnT = Math.max( spawnT, ( game.systems.trace.minimum > 0 ? 12 : 7 ) - P.level ); remove( P.units, i ); continue; }
+			if ( u.gone ) { if ( u.kind === 'weaver' && u.c.dead ) weaverT = Math.max( weaverT, WEAVER_REST ); else if ( ! u.scripted && u.c.dead ) spawnT = Math.max( spawnT, ( game.systems.trace.minimum > 0 ? 15 : 7 ) - P.level ); remove( P.units, i ); continue; }
 			if ( u.scripted ? ! u.leaving : u.riding || u.post ) continue;
 			if ( ( u.leaving && u.dist > 28 || u.dist > FOOT_LOST ) && ! visible( u.c.x, u.c.z ) ) { game.entities.remove( u.c ); remove( P.units, i ); }
 
@@ -367,7 +446,7 @@ export function createEnforcers( game ) {
 
 			const v = wrecks[ i ];
 			if ( v.removed || v.owner !== 'enforcer' ) { remove( wrecks, i ); continue; }
-			if ( Math.hypot( v.x - P.tx, v.z - P.tz ) > ( wrecks.length > 4 ? 35 : 70 ) && ! visible( v.x, v.z, 1.7, 2 ) ) { game.entities.remove( v ); remove( wrecks, i ); }
+			if ( hypot( v.x - P.tx, v.z - P.tz ) > ( wrecks.length > 4 ? 35 : 70 ) && ! visible( v.x, v.z, 1.7, 2 ) ) { game.entities.remove( v ); remove( wrecks, i ); }
 
 		}
 
@@ -393,7 +472,8 @@ export function createEnforcers( game ) {
 			for ( const v of wrecks ) if ( ! v.removed && v.owner === 'enforcer' ) game.entities.remove( v );
 			wrecks.length = suvs.length = 0; block = null;
 			for ( let i = P.units.length - 1; i >= 0; i -- ) if ( P.units[ i ].c.removed ) remove( P.units, i );
-			P.knownAge = 999; seenT = 0;
+			P.knownAge = 999; seenT = answering = 0;
+			for ( let i = 0; i < seams.length; i ++ ) seams[ i ].on = false;
 
 		}
 
@@ -403,7 +483,7 @@ export function createEnforcers( game ) {
 
 	return {
 
-		/** Live pursuers: SUVs and everyone on foot (minimap blips). Same array every time, refreshed each step. */
+		/** Live pursuers: SUVs and everyone on foot (minimap blips). Same array every time, refreshed 20 times a second. */
 		list,
 		get count() { return list.length; },
 		/** A pursuer sees the player right now. */
@@ -419,7 +499,7 @@ export function createEnforcers( game ) {
 		nearestGuard( x, z ) {
 
 			let best = Infinity;
-			for ( let i = 0; i < P.units.length; i ++ ) { const u = P.units[ i ]; if ( u.kind === 'guard' && ! u.gone && ! u.leaving && ! u.riding && ( ! u.scripted || u.alert ) ) best = Math.min( best, Math.hypot( u.c.x - x, u.c.z - z ) ); }
+			for ( let i = 0; i < P.units.length; i ++ ) { const u = P.units[ i ]; if ( u.kind === 'guard' && ! u.gone && ! u.leaving && ! u.riding && ( ! u.scripted || u.alert ) ) best = Math.min( best, hypot( u.c.x - x, u.c.z - z ) ); }
 			return best;
 
 		},
@@ -431,6 +511,15 @@ export function createEnforcers( game ) {
 		clear() { for ( const u of P.units ) if ( u.scripted ) game.entities.remove( u.c ); standDown( true ); },
 
 		standDown,
+
+		/** Missions: everyone on foot who came with the pursuit unravels, cars with a crew drive off and nobody comes for `seconds`. Mission guards stay. */
+		unravel( seconds ) {
+
+			for ( const u of P.units ) if ( ! u.scripted && ! u.gone && ! u.riding ) u.c.derez();
+			for ( const s of suvs ) if ( ! s.fixed ) s.leaving = true;
+			lullT = seconds;
+
+		},
 
 		/**
 		 * Guards for missions around (x, z). opts: { hostile = true: attack without a trace level, weapon, health, armor, radius = 5 }.
@@ -446,7 +535,7 @@ export function createEnforcers( game ) {
 					const a = rng.next() * Math.PI * 2, r = ( i === 0 && k === 0 ) ? 0 : 1 + rng.next() * ( radius + k * 0.4 );
 					p.x = x + Math.sin( a ) * r; p.z = z + Math.cos( a ) * r;
 					let ok = physics.isFree( p.x, p.z, 0.45 ) && ( r === 0 || clearPath( x, z, p.x, p.z ) );
-					for ( const c of out ) if ( Math.hypot( c.x - p.x, c.z - p.z ) < 1.2 ) ok = false;
+					for ( const c of out ) if ( hypot( c.x - p.x, c.z - p.z ) < 1.2 ) ok = false;
 					if ( ok ) break;
 
 				}
@@ -466,9 +555,15 @@ export function createEnforcers( game ) {
 
 			P.nav = new PursuitNav( game );
 			const { events } = game;
-			events.on( 'trace:change', ( { level, previous } ) => { if ( level === 0 ) standDown( false ); else if ( level > previous ) { spawnT = Math.min( spawnT, previous === 0 ? 0.6 : 0.3 ); tries = 0; } } );
+			events.on( 'trace:change', ( { level, previous } ) => { if ( level === 0 ) standDown( false ); else if ( level > previous ) { if ( game.state === 'playing' ) game.camera.shake( 0.08 + 0.05 * level ); weaverT = Math.min( weaverT, 0.8 ); seamMiss = 0; spawnT = Math.min( spawnT, previous === 0 ? 0.6 : 0.3 ); tries = 0; } } );
 			events.on( 'weapon:fire', ( { shooter, weapon } ) => { if ( shooter === game.player.character && weapon !== 'fists' ) { hotUntil = game.time + 9; noiseAt = game.time; noiseX = shooter.x; noiseZ = shooter.z; } } );
 			events.on( 'character:damage', ( { character, source } ) => { if ( source && source === game.player.character && character.faction === 'guard' ) hotUntil = game.time + 9; } );
+			events.on( 'character:damage', ( { character, amount, source } ) => {
+
+				if ( source !== game.player.character || character.owner !== 'enforcer' && character.missionGuard !== true ) return;
+				for ( let i = 0; i < P.units.length; i ++ ) if ( P.units[ i ].c === character ) { P.units[ i ].flinch( amount ); return; }
+
+			} );
 			events.on( 'mission:end', () => { for ( const u of P.units ) if ( u.scripted ) { u.leaving = true; u.node = - 1; } } );
 
 		},
@@ -478,13 +573,17 @@ export function createEnforcers( game ) {
 			const c = game.player.character;
 			if ( ! c || c.removed ) return;
 			track( dt );
-			direct( dt );
-			roadblocks( dt );
+			// who should be out there: every third step is plenty
+			const plan = ( planT += dt ) > PLAN;
+			if ( plan ) { P.road = game.world.city.roadAt( c.x, c.z )?.type ?? null; direct( planT ); }
+			runSeams( dt );
+			if ( plan ) roadblocks( planT );
 			paths( dt );
-			for ( let i = 0; i < P.units.length; i ++ ) P.units[ i ].update( dt );
-			for ( let i = 0; i < suvs.length; i ++ ) if ( ! suvs[ i ].gone ) suvs[ i ].update( dt );
-			if ( ( tidyT -= dt ) <= 0 ) { tidyT = 0.25; tidy(); }
-			refreshList();
+			// close by, everybody thinks in every step; further away in every second one, half of them at a time (moves and controls stay as set)
+			for ( let i = 0; i < P.units.length; i ++ ) { const u = P.units[ i ]; if ( ( u.lag += dt ) > HALF || u.dist < NEAR || u.charge > 0 ) { u.update( u.lag ); u.lag = 0; } }
+			for ( let i = 0; i < suvs.length; i ++ ) { const s = suvs[ i ]; if ( ( s.lag += dt ) > HALF || s.dist < NEAR_CAR ) { if ( ! s.gone ) s.update( s.lag ); s.lag = 0; } }
+			if ( ( tidyT -= dt ) <= 0 ) { tidyT = 0.25; tidy(); refreshList(); } else if ( plan ) refreshList();
+			if ( plan ) planT = 0;
 
 		},
 
@@ -493,19 +592,26 @@ export function createEnforcers( game ) {
 		reset() {
 
 			P.units.length = suvs.length = list.length = wrecks.length = 0;
-			block = null; tries = 0; answering = 0;
-			hotUntil = noiseAt = - 10; spawnT = carT = roadT = walkT = blockT = fastT = seenT = tidyT = 0;
-			P.level = 0; P.knownAge = 999; P.v = null; P.nextBurst = 0;
+			block = null; tries = 0; answering = lullT = 0;
+			for ( let i = 0; i < seams.length; i ++ ) seams[ i ].on = false;
+			weaverT = seamMiss = 0;
+			hotUntil = noiseAt = - 10; spawnT = planT = carT = roadT = walkT = blockT = fastT = seenT = tidyT = 0;
+			P.level = 0; P.knownAge = 999; P.v = null; P.nextBurst = 0; P.threatAt = - 100;
 
 		},
 
 		dispose() {},
 
 		/** Unit records for tests and debugging. */
-		_debug: { P, suvs, visible, clearPath, get block() { return block; } }
+		_debug: { P, suvs, seams, visible, clearPath, get block() { return block; } }
 
 	};
 
 }
 
+/** Seconds a Weaver needs to step out of its seam. */
+const EMERGE = 0.7;
+/** Seconds between two looks at the whole pursuit, longest wait of a unit that is not close, and what counts as close on foot and in a car (metres). */
+const PLAN = 0.045, HALF = 0.03, NEAR = 5, NEAR_CAR = 28;
+const isShut = ( s ) => ! s.on;
 const FOOT_RING = { min: FOOT_MIN, max: FOOT_MAX }, CAR_RING = { min: CAR_MIN, max: CAR_MAX };

@@ -15,6 +15,7 @@ process.on( 'exit', () => { for ( const dir of held ) try { rmSync( dir, { recur
 
 async function acquireSlot() {
 
+	if ( process.env.LATTICE_SLOT_HELD ) return ''; // the parent process holds a slot and runs its jobs one by one
 	mkdirSync( LOCKS, { recursive: true } );
 	for ( ;; ) {
 
@@ -39,22 +40,25 @@ async function acquireSlot() {
 
 }
 
-function releaseSlot( dir ) { held.delete( dir ); try { rmSync( dir, { recursive: true, force: true } ); } catch { /* ignore */ } }
+function releaseSlot( dir ) { if ( ! dir ) return; held.delete( dir ); try { rmSync( dir, { recursive: true, force: true } ); } catch { /* ignore */ } }
 
 /** Browser noise that does not come from the game. */
 const IGNORE = [ /No available adapters/, /GPU stall due to ReadPixels/, /Automatic fallback to software WebGL/, /WebGPU is not available, running under WebGL2 backend/, /powerPreference option is currently ignored/ ];
 
 /**
  * Starts server + browser and loads the game.
- * @param {{ backend?: 'webgpu'|'webgl2', quality?: string, width?: number, height?: number, route?: (page) => Promise<void>, allow?: RegExp[] }} opts allow: console messages and URLs that may fail (tests of loading errors)
+ * @param {{ backend?: 'webgpu'|'webgl2', quality?: string, width?: number, height?: number, route?: (page) => Promise<void>, allow?: RegExp[], root?: string, flags?: string[] }} opts
+ *   allow: console messages and URLs that may fail (tests of loading errors); root: serve this game folder instead of ../game
+ *   (to measure another checkout with these tools); flags: more Chromium switches; isolate: cross-origin isolated page
+ *   (performance.now() then resolves 5 µs instead of 100 µs)
  * @returns {Promise<{ page, errors: string[], helpers, close(): Promise<void> }>}
  */
-export async function openGame( { backend = 'webgpu', quality = 'low', width = 800, height = 450, route = null, allow = [] } = {} ) {
+export async function openGame( { backend = 'webgpu', quality = 'low', width = 800, height = 450, route = null, allow = [], root = undefined, flags = [], isolate = false } = {} ) {
 
 	const slot = await acquireSlot();
-	const server = await serve( 0 );
+	const server = await serve( 0, root, isolate ? { 'Cross-Origin-Opener-Policy': 'same-origin', 'Cross-Origin-Embedder-Policy': 'require-corp' } : {} );
 	let browser;
-	try { browser = await chromium.launch( { args: ARGS[ backend ] } ); } catch ( e ) { releaseSlot( slot ); server.server.close(); throw e; }
+	try { browser = await chromium.launch( { args: [ ...ARGS[ backend ], ...flags ] } ); } catch ( e ) { releaseSlot( slot ); server.server.close(); throw e; }
 	const page = await browser.newPage( { viewport: { width, height } } );
 	page.setDefaultTimeout( 300000 );
 	const errors = [];

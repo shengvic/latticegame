@@ -6,7 +6,7 @@ import { SCENES, stage } from '../fx/gallery.mjs';
 
 export const options = { quality: 'high', width: 512, height: 288 };
 
-const SHOTS = new Set( [ 'explosion', 'derez', 'burst', 'shots', 'markers', 'rain', 'post-glitch', 'post-overclock', 'post-hurt' ] );
+const SHOTS = new Set( [ 'explosion', 'seam-3', 'overclock', 'trace5', 'derez', 'burst', 'shots', 'markers', 'rain', 'post-glitch', 'post-overclock', 'post-hurt' ] );
 
 export async function run( page, h ) {
 
@@ -14,7 +14,7 @@ export async function run( page, h ) {
 
 		const g = window.__game, r = g.render.renderer;
 		let lights = 0; g.render.scene.traverse( ( o ) => { if ( o.isLight ) lights ++; } );
-		const fx = [ ...r._pipelines.caches.values() ].filter( ( p ) => /fx_|RenderPipeline|Bloom/.test( p.vertexProgram?.name ?? '' ) ).length;
+		const fx = [ ...r._pipelines.caches.values() ].filter( ( p ) => /fx_|post_|RenderPipeline/.test( p.vertexProgram?.name ?? '' ) ).length;
 		return { lights, fx, all: r._pipelines.caches.size };
 
 	} );

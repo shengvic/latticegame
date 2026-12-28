@@ -275,7 +275,7 @@ export async function run( main, h ) {
 			v.lights = true; v.lightsAuto = false; v.braking = true; v.sirenOn = true;
 			g.debug.view( { eye: [ v.x, 2, v.z - 9 ], target: [ v.x, 1, v.z ] } );
 			const { glow } = g.vehicleRenderer, m = glow.instanceMatrix.array;
-			out.glow = Array.from( { length: glow.n }, ( _, i ) => [ m[ i * 16 + 12 ] - v.render.x, m[ i * 16 + 13 ] - v.render.y, m[ i * 16 + 14 ] - v.render.z ].map( ( q ) => Math.round( q * 100 ) / 100 ) );
+			out.glow = Array.from( { length: glow.count }, ( _, i ) => [ m[ i * 16 + 12 ] - v.render.x, m[ i * 16 + 13 ] - v.render.y, m[ i * 16 + 14 ] - v.render.z ].map( ( q ) => Math.round( q * 100 ) / 100 ) );
 			g.debug.view( null );
 			return out;
 

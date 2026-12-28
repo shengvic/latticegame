@@ -1,9 +1,10 @@
-import { Group, InstancedMesh, InstancedBufferAttribute, BufferGeometry, Matrix4, Quaternion, Vector3, DynamicDrawUsage, SphereGeometry, PlaneGeometry, MeshBasicNodeMaterial, Color, AdditiveBlending, FrontSide, DoubleSide } from 'three/webgpu';
+import { Group, InstancedMesh, InstancedBufferAttribute, BufferGeometry, Matrix4, Quaternion, Vector3, SphereGeometry, PlaneGeometry, MeshBasicNodeMaterial, Color, AdditiveBlending, FrontSide, DoubleSide } from 'three/webgpu';
 import { Fn, uv, vec3, vec4, smoothstep, materialEmissive, diffuseColor } from 'three/tsl';
 import { PROP_DEFS } from './prop-defs.js';
 import { buildPropGeometry } from './prop-models.js';
 import { upgradeMaterial, cityLight, U } from './tsl/common.js';
-import { SHADOW_LAYER, pickLod, uploadRange } from '../core/culling.js';
+import { shareNodes } from '../core/share-nodes.js';
+import { SHADOW_LAYER, pickLod, uploadRange, INSTANCE_USAGE } from '../core/culling.js';
 
 /** The instances are refilled when the camera moved this far (m) or turned this much (cosine); the culling margins cover the difference. */
 const REFRESH_DISTANCE = 1.2, REFRESH_COS = Math.cos( 3.5 * Math.PI / 180 );
@@ -50,6 +51,7 @@ export class PropRenderer {
 		}
 
 		for ( const kind of Object.keys( PROP_DEFS ) ) if ( totals[ kind ] ) this.kinds[ kind ] = this._build( kind, totals[ kind ] );
+		this._list = Object.values( this.kinds );
 
 		this.signals = new SignalLights( game, city, this );
 		this.lamps = new LampGlow( game, this );
@@ -66,6 +68,7 @@ export class PropRenderer {
 		if ( ! old || ! this.game.assets.getModel( kind ) ) return;
 		for ( const part of [ ...old.levels.flat(), ...old.shadow ] ) { part.mesh.removeFromParent(); part.mesh.dispose(); }
 		this.kinds[ kind ] = this._build( kind, old.cap );
+		this._list = Object.values( this.kinds );
 		this.signals.place(); this.lamps.place();
 		this._last.version = - 1;
 		this.game.render.warmUp( this.kinds[ kind ].levels.flat().map( ( p ) => p.mesh ) );
@@ -120,8 +123,8 @@ export class PropRenderer {
 	_mesh( geometry, material, cap, name ) {
 
 		const mesh = new InstancedMesh( geometry, material, cap );
-		mesh.instanceMatrix.setUsage( DynamicDrawUsage );
-		mesh.name = name; mesh.count = 0; mesh.frustumCulled = false; mesh.visible = false;
+		mesh.instanceMatrix.setUsage( INSTANCE_USAGE );
+		mesh.name = name; mesh.count = 0; mesh.frustumCulled = false; mesh.visible = false; mesh.static = true;
 		mesh.castShadow = false; mesh.receiveShadow = true;
 		mesh.matrixAutoUpdate = false;
 		this.group.add( mesh );
@@ -145,7 +148,7 @@ export class PropRenderer {
 	update( view ) {
 
 		const last = this._last, { props } = this.city, { quality, render, physics } = this.game, cull = render.culler, cam = render.camera;
-		const loose = physics.loose.list, dir = this._dir.setFromMatrixColumn( cam.matrixWorld, 2 );
+		const loose = physics.loose.list, list = this._list, dir = this._dir.setFromMatrixColumn( cam.matrixWorld, 2 );
 		cull.sync();
 		const moved = ( view.x - last.x ) ** 2 + ( view.y - last.y ) ** 2 + ( view.z - last.z ) ** 2 > REFRESH_DISTANCE ** 2 || dir.dot( last.dir ) < REFRESH_COS
 			|| last.version !== props.version || last.quality !== quality || Math.abs( cam.projectionMatrix.elements[ 5 ] / last.proj - 1 ) > 0.03 || Math.abs( cam.aspect / last.aspect - 1 ) > 0.001 || Math.abs( cull.sunX - last.light ) > 0.06;
@@ -153,17 +156,18 @@ export class PropRenderer {
 
 			last.x = view.x; last.y = view.y; last.z = view.z; last.version = props.version; last.quality = quality; last.dir.copy( dir );
 			last.proj = cam.projectionMatrix.elements[ 5 ]; last.aspect = cam.aspect; last.light = cull.sunX;
-			for ( const k in this.kinds ) { const e = this.kinds[ k ]; e.counts.fill( 0 ); e.shadowCount = 0; }
+			for ( let i = 0; i < list.length; i ++ ) { const e = list[ i ]; e.counts.fill( 0 ); e.shadowCount = 0; }
 			this._cull = cull; this._quality = quality;
 			props.query( view.x, view.z, quality.propDistance, this._place );
 			this.signals.refresh( cull, quality.propDistance ); this.lamps.refresh( cull, cam, quality.propDistance );
 
 		}
 
-		const active = loose.some( isActive );
+		let active = false;
+		for ( let i = 0; i < loose.length; i ++ ) if ( ! loose[ i ].rest ) { active = true; break; }
 		if ( moved || active || this._hadLoose ) {
 
-			for ( const k in this.kinds ) this.kinds[ k ].loose = 0;
+			for ( let i = 0; i < list.length; i ++ ) list[ i ].loose = 0;
 			for ( let i = 0; i < loose.length; i ++ ) {
 
 				const b = loose[ i ], e = this.kinds[ b.prop.kind ], r = e.radius * b.prop.scale + e.top;
@@ -174,9 +178,9 @@ export class PropRenderer {
 
 			}
 
-			for ( const k in this.kinds ) {
+			for ( let i = 0; i < list.length; i ++ ) {
 
-				const e = this.kinds[ k ];
+				const e = list[ i ];
 				if ( ! moved && e.loose === 0 && ! e.hadLoose ) continue;
 				e.hadLoose = e.loose > 0;
 				for ( let l = 0; l < e.levels.length; l ++ ) if ( moved || l === 0 ) commit( e.levels[ l ], e.counts[ l ] + ( l === 0 ? e.loose : 0 ) );
@@ -197,7 +201,7 @@ export class PropRenderer {
 
 		if ( ! p.alive ) return;
 		const e = this.kinds[ p.kind ], c = this._cull, q = this._quality, o = p.id * 16, s = p.scale;
-		const y = this.matrices[ o + 13 ], cy = y + e.cy * s, r = e.radius * s, d = Math.hypot( p.x - c.x, p.z - c.z );
+		const y = this.matrices[ o + 13 ], cy = y + e.cy * s, r = e.radius * s, dx = p.x - c.x, dz = p.z - c.z, d = Math.sqrt( dx * dx + dz * dz );
 		if ( d < q.propDistance * e.far && c.sees( p.x, cy, p.z, r + MARGIN + d * MARGIN_ANGLE ) ) {
 
 			const l = e.distances.length ? this._lod[ p.id ] = pickLod( e.distances, c.distance( p.x, cy, p.z ), this._lod[ p.id ], q.lodScale ) : 0;
@@ -226,8 +230,9 @@ export class PropRenderer {
 
 function write( parts, i, matrix ) {
 
-	for ( const part of parts ) {
+	for ( let k = 0; k < parts.length; k ++ ) {
 
+		const part = parts[ k ];
 		if ( part.local ) _w.multiplyMatrices( matrix, part.local ).toArray( part.mesh.instanceMatrix.array, i * 16 );
 		else matrix.toArray( part.mesh.instanceMatrix.array, i * 16 );
 
@@ -237,11 +242,9 @@ function write( parts, i, matrix ) {
 
 function commit( parts, n ) {
 
-	for ( const { mesh } of parts ) { mesh.count = n; mesh.visible = n > 0; if ( n > 0 ) uploadRange( mesh.instanceMatrix, n ); }
+	for ( let k = 0; k < parts.length; k ++ ) { const { mesh } = parts[ k ]; mesh.count = n; mesh.visible = n > 0; if ( n > 0 ) uploadRange( mesh.instanceMatrix, n ); }
 
 }
-
-const isActive = ( b ) => ! b.rest;
 
 const _identity = new Matrix4();
 /** null for an identity transform, which most props have. */
@@ -256,8 +259,9 @@ function propMaterial( kind, source ) {
 		const [ night, always ] = EMISSIVE[ kind ] ?? EMISSIVE_DEFAULT;
 		m.userData.lampLight = true;
 		m.emissiveNode = materialEmissive.mul( U.lamp.mul( night ).add( always ) ).add( diffuseColor.rgb.mul( cityLight() ) );
+		shareNodes( m, `lamp ${ night } ${ always }` );
 
-	}
+	} else if ( ! m.userData.lampLight ) shareNodes( m, 'model' );
 
 	return m;
 
@@ -278,9 +282,9 @@ class SignalLights {
 		this.heads = city.signalHeads;
 		const n = Math.max( 1, this.heads.length * 3 );
 		this.mesh = new InstancedMesh( new SphereGeometry( 1, 14, 6 ), new MeshBasicNodeMaterial( { name: 'signal_lens' } ), n );
-		this.mesh.name = 'signals'; this.mesh.frustumCulled = false; this.mesh.matrixAutoUpdate = false;
-		this.mesh.instanceMatrix.setUsage( DynamicDrawUsage );
-		this.mesh.instanceColor = new InstancedBufferAttribute( new Float32Array( n * 3 ), 3 ).setUsage( DynamicDrawUsage );
+		this.mesh.name = 'signals'; this.mesh.static = true; this.mesh.frustumCulled = false; this.mesh.matrixAutoUpdate = false;
+		this.mesh.instanceMatrix.setUsage( INSTANCE_USAGE );
+		this.mesh.instanceColor = new InstancedBufferAttribute( new Float32Array( n * 3 ), 3 ).setUsage( INSTANCE_USAGE );
 		this.mesh.count = 0; this.mesh.visible = false;
 		this.matrices = new Float32Array( n * 16 );
 		/** Indices of the heads that are drawn now. */
@@ -311,9 +315,9 @@ class SignalLights {
 		const out = this.mesh.instanceMatrix.array;
 		for ( let i = 0; i < this.heads.length; i ++ ) {
 
-			const h = this.heads[ i ], d = Math.hypot( h.x - cull.x, h.z - cull.z );
+			const h = this.heads[ i ], dx = h.x - cull.x, dz = h.z - cull.z, d = Math.sqrt( dx * dx + dz * dz );
 			if ( ! h.prop.alive || d > max || ! cull.sees( h.x, 4.2, h.z, 1 + MARGIN + d * MARGIN_ANGLE ) ) continue;
-			out.set( this.matrices.subarray( i * 48, i * 48 + 48 ), this.shown.length * 48 );
+			for ( let k = 0, a = i * 48, b = this.shown.length * 48; k < 48; k ++ ) out[ b + k ] = this.matrices[ a + k ];
 			this.shown.push( i );
 
 		}
@@ -327,9 +331,9 @@ class SignalLights {
 	update() {
 
 		let dirty = this._colour;
-		for ( const i of this.shown ) {
+		for ( let n = 0; n < this.shown.length; n ++ ) {
 
-			const h = this.heads[ i ], s = LIT[ this.city.signal( h.inter, h.axis ) ] ?? 0;
+			const i = this.shown[ n ], h = this.heads[ i ], s = LIT[ this.city.signal( h.inter, h.axis ) ] ?? 0;
 			if ( s !== this.state[ i ] ) { this.state[ i ] = s; dirty = true; }
 
 		}
@@ -360,8 +364,8 @@ class LampGlow {
 
 		} )();
 		this.mesh = new InstancedMesh( new PlaneGeometry( 1, 1 ), mat, Math.max( 1, this.list.length ) );
-		this.mesh.instanceMatrix.setUsage( DynamicDrawUsage );
-		this.mesh.name = 'lamp_glow'; this.mesh.frustumCulled = false; this.mesh.matrixAutoUpdate = false; this.mesh.count = 0; this.mesh.visible = false;
+		this.mesh.instanceMatrix.setUsage( INSTANCE_USAGE );
+		this.mesh.name = 'lamp_glow'; this.mesh.static = true; this.mesh.frustumCulled = false; this.mesh.matrixAutoUpdate = false; this.mesh.count = 0; this.mesh.visible = false;
 		this.points = new Float32Array( this.list.length * 3 );
 		this.place();
 
@@ -382,7 +386,7 @@ class LampGlow {
 		for ( let i = 0; i < this.list.length; i ++ ) {
 
 			if ( ! this.list[ i ].alive ) continue;
-			const x = p[ i * 3 ], y = p[ i * 3 + 1 ], z = p[ i * 3 + 2 ], d = Math.hypot( x - cull.x, y - cull.y, z - cull.z );
+			const x = p[ i * 3 ], y = p[ i * 3 + 1 ], z = p[ i * 3 + 2 ], dx = x - cull.x, dy = y - cull.y, dz = z - cull.z, d = Math.sqrt( dx * dx + dy * dy + dz * dz );
 			if ( d > max || ! cull.sees( x, y, z, 1 + MARGIN + d * MARGIN_ANGLE ) ) continue;
 			// a little towards the camera, so the lamp head does not cut the halo in half
 			const k = Math.min( 0.3, d * 0.5 ) / Math.max( d, 0.01 ), size = 1.1 + Math.min( 1, d / 90 );

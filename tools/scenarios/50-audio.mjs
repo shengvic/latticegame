@@ -66,6 +66,8 @@ export async function run( page, h ) {
 			[ 'weapon:fire', { shooter: c, weapon: 'shotgun', from: pos, to: pos, hit: null, pellet: 3 }, null ],
 			[ 'weapon:fire', { shooter: c, weapon: 'fists', from: pos, to: pos, hit: { kind: 'character' } }, 'sfx_punch' ],
 			[ 'weapon:fire', { shooter: c, weapon: 'pistol' }, 'sfx_pistol' ],
+			[ 'seam:open', { x: pos.x + 8, y: 0, z: pos.z, heading: 0, seconds: 1.25, kind: 'weaver' }, 'syn_seam' ],
+			[ 'player:style', { kind: 'nearmiss', amount: 1, x: pos.x, z: pos.z }, 'syn_whiz' ],
 			[ 'weapon:reload', { shooter: c, weapon: 'pistol' }, 'sfx_reload' ],
 			[ 'explosion', { ...pos, radius: 6 }, 'sfx_explosion' ],
 			[ 'explosion', { x: pos.x + 2000, y: 1, z: pos.z, radius: 6 }, null ],
@@ -104,11 +106,11 @@ export async function run( page, h ) {
 			const a = st().started, t0 = st().time;
 			mine( name, payload );
 			const b = st().started, diff = Object.keys( b ).filter( ( k ) => ( b[ k ] ?? 0 ) !== ( a[ k ] ?? 0 ) );
-			if ( diff.join() !== ( want ?? '' ) ) bad.push( `${ name } ${ payload?.weapon ?? payload?.id ?? payload?.kind ?? '' } -> [${ diff }] instead of ${ want }` );
+			if ( diff.sort().join() !== ( want ?? '' ) ) bad.push( `${ name } ${ payload?.weapon ?? payload?.id ?? payload?.kind ?? '' } -> [${ diff }] instead of ${ want }` );
 			while ( st().time < t0 + 0.14 ) await new Promise( ( r ) => setTimeout( r, 5 ) );
 
 		}
-		for ( const [ level, previous, want ] of [ [ 2, 1, 'sfx_trace_up' ], [ 1, 2, null ], [ 0, 1, 'sfx_trace_clear' ] ] ) { const n = st().started; mine( 'trace:change', { level, previous } ); const m = st().started, d = Object.keys( m ).filter( ( k ) => m[ k ] !== n[ k ] ).join(); if ( d !== ( want ?? '' ) ) bad.push( `trace ${ previous }->${ level }: ${ d }` ); }
+		for ( const [ level, previous, want, escaped = false ] of [ [ 2, 1, 'sfx_trace_up,syn_level' ], [ 1, 2, null ], [ 0, 1, 'sfx_trace_clear' ], [ 0, 2, 'syn_escape', true ] /* (the plain sound was only just heard: its gap) */ ] ) { const n = st().started; mine( 'trace:change', { level, previous, escaped } ); const m = st().started, d = Object.keys( m ).filter( ( k ) => m[ k ] !== n[ k ] ).sort().join(); if ( d !== ( want ?? '' ) ) bad.push( `trace ${ previous }->${ level }: ${ d }` ); }
 		g.entities.remove( npc );
 		return { bad, n: T.length + 3 };
 

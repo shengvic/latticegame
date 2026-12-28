@@ -27,7 +27,7 @@ export function createMarkers( game ) {
 		byKey.delete( key );
 		slots[ i ].key = null; slots[ i ].freeAt = FX.time.value + FADE;
 		ring.array[ i * ring.stride + 9 ] = FX.time.value + FADE;
-		ring.touch( i );
+		ring.hold( i, FX.time.value + FADE );
 
 	}
 
@@ -46,7 +46,7 @@ export function createMarkers( game ) {
 			if ( fresh ) {
 
 				i = - 1;
-				for ( let k = 0; k < MAX; k ++ ) if ( slots[ k ].key === null && ( i < 0 || slots[ k ].freeAt < slots[ i ].freeAt ) ) i = k;
+				for ( let k = 0; k < MAX; k ++ ) if ( slots[ k ].key === null ) { if ( slots[ k ].freeAt <= now ) { i = k; break; } if ( i < 0 || slots[ k ].freeAt < slots[ i ].freeAt ) i = k; }
 				if ( i < 0 ) return;
 				slots[ i ].key = key; byKey.set( key, i );
 
@@ -62,15 +62,14 @@ export function createMarkers( game ) {
 			a[ o + 4 ] = c[ 0 ]; a[ o + 5 ] = c[ 1 ]; a[ o + 6 ] = c[ 2 ]; a[ o + 7 ] = KIND[ spec.kind ] ?? 0;
 			if ( fresh ) { a[ o + 8 ] = now; a[ o + 10 ] = ( i * 7 ) % 13; a[ o + 11 ] = 0; }
 			a[ o + 9 ] = 1e9;
-			ring.until = 1e9;
-			ring.touch( i );
+			ring.hold( i, Infinity );
 
 		},
 
-		reset() { for ( const s of slots ) { if ( s.key !== null && ! s.fresh ) remove( s.key ); s.fresh = false; } },
-		update() { for ( const s of slots ) s.fresh = false; if ( byKey.size === 0 && ring.until === 1e9 ) ring.until = FX.time.value + FADE; },
+		reset() { for ( let i = 0; i < MAX; i ++ ) { const s = slots[ i ]; if ( s.key !== null && ! s.fresh ) remove( s.key ); s.fresh = false; } },
+		update() { if ( game.time > 0 && byKey.size > 0 ) for ( let i = 0; i < MAX; i ++ ) if ( slots[ i ].fresh ) slots[ i ].fresh = false; },
 		/** Slot times live outside the buffer too. */
-		shiftTime( d ) { ring.shiftTime( d ); for ( const s of slots ) s.freeAt -= d; if ( byKey.size ) ring.until = 1e9; }
+		shiftTime( d ) { ring.shiftTime( d ); for ( const s of slots ) s.freeAt -= d; }
 
 	};
 

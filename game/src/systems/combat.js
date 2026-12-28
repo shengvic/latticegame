@@ -1,5 +1,6 @@
 import { Vector3 } from 'three/webgpu';
 import { angleDelta, clamp } from '../core/math.js';
+import { hypot } from './enforcer-nav.js';
 import { WEAPONS, SLOTS, WeaponModels } from './combat-weapons.js';
 
 /** Damage the player takes from NPC bullets, by TRACE level: level 1-2 forgives standing in the open, level 5 does not. */
@@ -35,7 +36,7 @@ export function createCombat( game ) {
 	const shotOpts = { ignore, out: hit }, aimOpts = { ignore, out: aimHit };
 	const from = { x: 0, y: 0, z: 0 }, to = { x: 0, y: 0, z: 0 }, dirS = { x: 0, y: 0, z: 0 };
 	const hitInfo = { kind: 'world', entity: null, x: 0, y: 0, z: 0, nx: 0, ny: 0, nz: 0 };
-	const fireEvent = { shooter: null, weapon: '', from, to, hit: null, pellet: 0 };
+	const fireEvent = { shooter: null, weapon: '', from, to, hit: null, pellet: 0, head: false };
 	const aimDir = { x: 0, y: 0, z: 1 }, chest = { x: 0, y: 0, z: 0 }, probe = { x: 0, y: 0, z: 0 };
 	const muzzleV = new Vector3();
 
@@ -90,9 +91,9 @@ export function createCombat( game ) {
 
 		// uniform disc around the aim direction
 		const a = game.rng.next() * Math.PI * 2, r = Math.sqrt( game.rng.next() ) * spread;
-		const h = Math.hypot( dir.x, dir.z ) || 1e-6, u = Math.cos( a ) * r, v = Math.sin( a ) * r;
+		const h = hypot( dir.x, dir.z ) || 1e-6, u = Math.cos( a ) * r, v = Math.sin( a ) * r;
 		dirS.x = dir.x - dir.z / h * u - dir.x * dir.y / h * v; dirS.y = dir.y + h * v; dirS.z = dir.z + dir.x / h * u - dir.z * dir.y / h * v;
-		const l = Math.hypot( dirS.x, dirS.y, dirS.z );
+		const l = hypot( dirS.x, dirS.y, dirS.z );
 		dirS.x /= l; dirS.y /= l; dirS.z /= l;
 
 		from.x = origin.x; from.y = origin.y; from.z = origin.z;
@@ -114,12 +115,13 @@ export function createCombat( game ) {
 		const target = got ? hitInfo.entity : null, hy = to.y;
 		const ix = dirS.x, iz = dirS.z;
 		fireEvent.shooter = shooter; fireEvent.weapon = w.id; fireEvent.pellet = pellet;
+		const head = fireEvent.head = shooter === game.player.character && target?.type === 'character' && hy > target.y + target.height * 0.86;
 		game.events.emit( 'weapon:fire', fireEvent );
 		if ( ! target || target.removed ) return null;
 		let amount = w.damage * ( 1 - ( 1 - w.falloff ) * dist / w.range );
 		if ( target.type === 'character' ) {
 
-			if ( shooter === game.player.character && hy > target.y + target.height * 0.86 ) amount *= HEADSHOT;
+			if ( head ) amount *= HEADSHOT;
 			target.pushX += ix * w.push; target.pushZ += iz * w.push;
 			hurtCharacter( target, amount, shooter, 'bullet' );
 
@@ -138,7 +140,7 @@ export function createCombat( game ) {
 		probe.x = cam.x + aimDir.x * t; probe.y = cam.y + aimDir.y * t; probe.z = cam.z + aimDir.z * t;
 		ignore[ 0 ] = c; ignore[ 1 ] = c.vehicle;
 		const got = game.physics.raycast( probe, aimDir, range, aimOpts ), d = got ? aimHit.distance : range;
-		const dx = probe.x + aimDir.x * d - origin.x, dy = probe.y + aimDir.y * d - origin.y, dz = probe.z + aimDir.z * d - origin.z, l = Math.hypot( dx, dy, dz );
+		const dx = probe.x + aimDir.x * d - origin.x, dy = probe.y + aimDir.y * d - origin.y, dz = probe.z + aimDir.z * d - origin.z, l = hypot( dx, dy, dz );
 		// a wall right at the shoulder: keep shooting along the view
 		if ( l < 0.6 || dx * aimDir.x + dy * aimDir.y + dz * aimDir.z < 0 ) return;
 		aimDir.x = dx / l; aimDir.y = dy / l; aimDir.z = dz / l;
@@ -152,7 +154,7 @@ export function createCombat( game ) {
 		let best = null, bs = 0.42;
 		const consider = ( e, hostile ) => {
 
-			const dx = e.x - origin.x, dz = e.z - origin.z, d = Math.hypot( dx, dz );
+			const dx = e.x - origin.x, dz = e.z - origin.z, d = hypot( dx, dz );
 			if ( d > range * 0.8 || d < 1 ) return;
 			const s = Math.abs( angleDelta( yaw, Math.atan2( dx, dz ) ) ) + ( hostile ? 0 : 0.2 );
 			probe.x = e.x; probe.y = 1.1; probe.z = e.z;
@@ -162,7 +164,7 @@ export function createCombat( game ) {
 		for ( const e of game.systems.enforcers.list ) consider( e, true );
 		if ( ! best ) for ( const e of game.entities.characters ) if ( e !== c && ! e.dead && ! e.removed && ! e.vehicle ) consider( e, false );
 		if ( ! best ) { aimDir.x = Math.sin( yaw ); aimDir.y = - 0.005; aimDir.z = Math.cos( yaw ); return; }
-		const dx = best.x - origin.x, dy = ( best.type === 'vehicle' ? 0.9 : best.y + 1.1 ) - origin.y, dz = best.z - origin.z, l = Math.hypot( dx, dy, dz );
+		const dx = best.x - origin.x, dy = ( best.type === 'vehicle' ? 0.9 : best.y + 1.1 ) - origin.y, dz = best.z - origin.z, l = hypot( dx, dy, dz );
 		aimDir.x = dx / l; aimDir.y = dy / l; aimDir.z = dz / l;
 
 	}
@@ -209,7 +211,7 @@ export function createCombat( game ) {
 		for ( const e of game.entities.characters ) {
 
 			if ( e === c || e.dead || e.removed || e.vehicle ) continue;
-			const dx = e.x - c.x, dz = e.z - c.z, d = Math.hypot( dx, dz );
+			const dx = e.x - c.x, dz = e.z - c.z, d = hypot( dx, dz );
 			if ( d > 3 ) continue;
 			const s = Math.abs( angleDelta( base, Math.atan2( dx, dz ) ) ) + d * 0.12;
 			if ( s < best ) { best = s; meleeTarget = e; }
@@ -217,7 +219,7 @@ export function createCombat( game ) {
 		}
 
 		meleeHeading = meleeTarget ? Math.atan2( meleeTarget.x - c.x, meleeTarget.z - c.z ) : base;
-		const gap = meleeTarget ? Math.hypot( meleeTarget.x - c.x, meleeTarget.z - c.z ) - 0.95 : 0.35;
+		const gap = meleeTarget ? hypot( meleeTarget.x - c.x, meleeTarget.z - c.z ) - 0.95 : 0.35;
 		// the shove decays at 5 / s, so the distance covered is a fifth of it
 		const lunge = clamp( gap, 0, 1.5 ) * 5;
 		c.pushX += Math.sin( meleeHeading ) * lunge; c.pushZ += Math.cos( meleeHeading ) * lunge;
@@ -233,7 +235,7 @@ export function createCombat( game ) {
 		for ( const e of game.entities.characters ) {
 
 			if ( e === c || e.dead || e.removed || e.vehicle ) continue;
-			const dx = e.x - c.x, dz = e.z - c.z, d = Math.hypot( dx, dz ) - ( e === meleeTarget ? 0.2 : 0 );
+			const dx = e.x - c.x, dz = e.z - c.z, d = hypot( dx, dz ) - ( e === meleeTarget ? 0.2 : 0 );
 			if ( d < bd && Math.abs( angleDelta( meleeHeading, Math.atan2( dx, dz ) ) ) < MELEE_CONE ) { bd = d; target = e; }
 
 		}
@@ -242,7 +244,7 @@ export function createCombat( game ) {
 		from.x = c.x; from.y = c.y + 1.35; from.z = c.z;
 		to.x = target ? target.x : c.x + sx * 1.2; to.y = c.y + 1.4; to.z = target ? target.z : c.z + sz * 1.2;
 		if ( target && ! game.physics.lineOfSight( from, to ) ) target = null;
-		fireEvent.shooter = c; fireEvent.weapon = 'fists'; fireEvent.pellet = 0; fireEvent.hit = null;
+		fireEvent.shooter = c; fireEvent.weapon = 'fists'; fireEvent.pellet = 0; fireEvent.hit = null; fireEvent.head = false;
 		if ( target ) { hitInfo.kind = 'character'; hitInfo.entity = target; hitInfo.x = to.x - sx * 0.25; hitInfo.y = to.y; hitInfo.z = to.z - sz * 0.25; hitInfo.nx = - sx; hitInfo.ny = 0; hitInfo.nz = - sz; fireEvent.hit = hitInfo; }
 		game.events.emit( 'weapon:fire', fireEvent );
 		if ( ! target ) return;
@@ -299,6 +301,12 @@ export function createCombat( game ) {
 			return taken;
 
 		},
+
+		/** Every gun the player owns is empty. */
+		get dry() { let guns = 0; for ( let i = 0; i < SLOTS.length; i ++ ) { const o = SLOTS[ i ] === 'fists' ? null : owned[ SLOTS[ i ] ]; if ( ! o ) continue; if ( o.clip + o.reserve > 0 ) return false; guns ++; } return guns > 0; },
+
+		/** Brings the reserve of an owned gun up to at least `n` rounds. */
+		refill( id, n ) { const o = owned[ id ]; if ( o && id !== 'fists' && o.reserve < n ) { o.reserve = Math.min( WEAPONS[ id ].reserve, n ); refreshAmmo(); } },
 
 		/** @returns {boolean} false when the weapon is not owned */
 		equip( id ) {
@@ -382,7 +390,7 @@ export function createCombat( game ) {
 			for ( const c of [ ...entities.characters ] ) {
 
 				if ( c.removed || c.dead ) continue;
-				const d = Math.hypot( c.x - x, c.z - z );
+				const d = hypot( c.x - x, c.z - z );
 				if ( d > radius * 1.25 ) continue;
 				at.x = c.x; at.z = c.z;
 				if ( d > 1 && ! physics.lineOfSight( from, at ) ) continue;
@@ -395,11 +403,11 @@ export function createCombat( game ) {
 			for ( const v of [ ...entities.vehicles ] ) {
 
 				if ( v.removed ) continue;
-				const dx = v.x - x, dz = v.z - z, d = Math.max( 0, Math.hypot( dx, dz ) - v.radius * 0.6 );
+				const dx = v.x - x, dz = v.z - z, d = Math.max( 0, hypot( dx, dz ) - v.radius * 0.6 );
 				if ( d > radius * 1.25 ) continue;
 				at.x = v.x; at.z = v.z;
 				if ( v !== vehicle && ! physics.lineOfSight( from, at ) ) continue;
-				const k = power( d ), l = Math.max( Math.hypot( dx, dz ), 0.5 ), kick = 9 * k * Math.min( 2.5, 1300 / v.def.mass );
+				const k = power( d ), l = Math.max( hypot( dx, dz ), 0.5 ), kick = 9 * k * Math.min( 2.5, 1300 / v.def.mass );
 				if ( v !== vehicle ) { v.vx += dx / l * kick; v.vz += dz / l * kick; v.yawRate += ( game.rng.next() - 0.5 ) * 3 * k; v.stun = 0.8; v.damage( damage * k * 0.75, source, 'explosion' ); } else v.yawRate += ( game.rng.next() - 0.5 ) * 2.4;
 				v.wake();
 
@@ -407,8 +415,8 @@ export function createCombat( game ) {
 
 			const props = [];
 			physics.statics.query( x, z, radius * 0.8, ( s ) => { if ( s.prop && s.breakable ) props.push( s.prop ); } );
-			for ( const p of props ) { const d = Math.max( 0.6, Math.hypot( p.x - x, p.z - z ) ); if ( d < radius ) physics.loose.knock( p, ( p.x - x ) / d * 9, ( p.z - z ) / d * 9, source ); }
-			const dp = Math.hypot( view.x - x, view.z - z );
+			for ( const p of props ) { const d = Math.max( 0.6, hypot( p.x - x, p.z - z ) ); if ( d < radius ) physics.loose.knock( p, ( p.x - x ) / d * 9, ( p.z - z ) / d * 9, source ); }
+			const dp = hypot( view.x - x, view.z - z );
 			if ( player.character && dp < 45 ) game.camera.shake( 0.8 * ( 1 - dp / 45 ) );
 
 		},

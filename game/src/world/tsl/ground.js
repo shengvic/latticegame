@@ -1,12 +1,90 @@
 import { MeshStandardNodeMaterial, MeshBasicNodeMaterial, AdditiveBlending, DoubleSide, Vector3 } from 'three/webgpu';
-import { attribute, uv, vec2, vec3, float, floor, fract, mix, max, min, abs, step, smoothstep, clamp, exp, sin, positionWorld, cameraPosition, texture, normalWorld, uniformArray, Fn, fwidth, normalize, Discard } from 'three/tsl';
-import { U, rand3, valueNoise, band, footprint, aa, skyReflection, skyGradient, viewDirWorld, applyShade, TEAL, MAGENTA, GOLD } from './common.js';
+import { attribute, uv, vec2, vec3, float, floor, fract, mix, max, min, abs, step, smoothstep, clamp, exp, sin, positionWorld, cameraPosition, texture, normalWorld, uniformArray, Fn, If, fwidth, normalize, reflect, dot, pow, Discard } from 'three/tsl';
+import { U, ifDetail, rand3, valueNoise, band, footprint, aa, skyGradient, viewDirWorld, applyShade, envSample, getLightMap, mapUV, TEAL, MAGENTA, GOLD } from './common.js';
+import { cityReflection } from './reflect.js';
 import { WORLD } from '../../core/config.js';
 
 /** Block interiors, stored in aInfo.x of the block material. */
 export const SURFACE = { paved: 0, grass: 1, concrete: 2, plaza: 3, park: 4, dock: 5 };
 
-const puddles = ( xz ) => smoothstep( 0.52, 0.75, valueNoise( xz.mul( 0.35 ) ) );
+/** Noise that only medium and up can afford; low gets its mean. */
+const fineNoise = ( q ) => Fn( () => {
+
+	const out = float( 0.5 ).toVar();
+	ifDetail( 1, () => { out.assign( valueNoise( q ) ); } );
+	return out;
+
+} )();
+
+/** Depth of standing water 0..1: the more water, the wider the puddles spread from the lowest spots. */
+const puddles = ( xz, wet ) => Fn( () => {
+
+	const out = float( 0 ).toVar();
+	If( wet.greaterThan( 0.05 ), () => {
+
+		const low = valueNoise( xz.mul( 0.35 ) ).mul( 0.85 ).add( 0.075 ).toVar();
+		ifDetail( 1, () => { low.addAssign( valueNoise( xz.mul( 1.4 ) ).sub( 0.5 ).mul( 0.15 ) ); } );
+		out.assign( smoothstep( wet.mul( - 0.24 ).add( 0.78 ), wet.mul( - 0.2 ).add( 0.93 ), low ).mul( smoothstep( 0.05, 0.4, wet ) ) );
+
+	} );
+	return out;
+
+} )();
+
+/** Rings of falling drops as a slope: one drop per cell and beat, in two layers. */
+const rainRings = ( xz ) => {
+
+	const layer = ( size, shift ) => {
+
+		const q = xz.div( size ).add( shift ), id = floor( q ), f = fract( q ).sub( 0.5 );
+		const r = rand3( id.x, id.y, float( shift ) );
+		const beat = fract( U.time.mul( 1.15 ).add( r ) );
+		const c = f.sub( vec2( r.sub( 0.5 ), fract( r.mul( 7.3 ) ).sub( 0.5 ) ).mul( 0.5 ) ), d = c.length().max( 0.01 );
+		const w = d.sub( beat.mul( 0.42 ) ).mul( 34 );
+		return c.div( d ).mul( sin( w ).mul( exp( w.mul( w ).mul( - 0.12 ) ) ) ).mul( beat.oneMinus() );
+
+	};
+	return layer( 0.5, 3 ).add( layer( 0.31, 11 ) );
+
+};
+
+/**
+ * Water on the ground: a film that darkens the surface and mirrors the street as long streaks, and puddles that mirror it clearly.
+ * @param film 0..1 how wet the surface is here  @param pud 0..1 standing water  @param grain noise 0..1 of the surface
+ * @returns light to add to `emit`
+ */
+const wetMirror = ( film, pud, grain, fine ) => Fn( () => {
+
+	const out = vec3( 0 ).toVar();
+	If( film.greaterThan( 0.02 ), () => {
+
+		const xz = positionWorld.xz, v = viewDirWorld().toVar();
+		// the grain of the asphalt breaks the mirror up near the viewer; far away it only blurs it
+		const near = smoothstep( 34, 5, positionWorld.sub( cameraPosition ).length() );
+		const slope = vec2( grain.sub( 0.5 ), fine.sub( 0.5 ) ).mul( mix( float( 0.075 ), float( 0.004 ), pud ) ).mul( near ).toVar();
+		ifDetail( 1, () => { slope.addAssign( rainRings( xz ).mul( pud.mul( 0.085 ).add( 0.012 ) ).mul( U.rain ).mul( near ) ); }, U.rain.greaterThan( 0.02 ) );
+		const n = normalize( vec3( slope.x, 1, slope.y ) ).toVar();
+		const r = reflect( v, n ).toVar();
+		r.y.assign( max( r.y, 0.01 ) );
+		const f = pow( float( 1 ).sub( clamp( dot( v.negate(), n ), 0, 1 ) ), 4 ).mul( 0.94 ).add( 0.035 );
+		const rough = mix( float( 0.5 ), float( 0.05 ), pud );
+		const seen = vec3( 0 ).toVar(), share = f.mul( mix( film.mul( 0.8 ), float( 1 ), pud ) ).toVar();
+		// steep views and almost dry ground show next to nothing of the mirror
+		const clear = smoothstep( U.marchFrom, U.marchFrom.mul( 1.6 ).add( 1e-4 ), share ).toVar();
+		ifDetail( 1, () => { seen.assign( cityReflection( positionWorld, r, rough, mix( grain, float( 0.5 ), pud ), float( 1 ), U.march.xy ).rgb ); }, U.damp.greaterThan( 0.2 ).and( clear.greaterThan( 0 ) ) ).Else( () => { clear.assign( 0 ); } );
+		If( clear.lessThan( 1 ), () => {
+
+			// low, and the dull sheen of dry asphalt: the sky, and the pool of light a few metres on
+			const ahead = texture( getLightMap(), mapUV( xz.add( r.xz.mul( 6 ) ) ) ).level( 1 );
+			seen.assign( mix( envSample( r, rough ).mul( ahead.a ).mul( 0.65 ).add( ahead.rgb.mul( U.lamp ).mul( 0.5 ) ), seen, clear ) );
+
+		} );
+		out.assign( seen.mul( share ) );
+
+	} );
+	return out;
+
+} )();
 
 /**
  * Carriageways. uv = (metres across from the centre line, metres along from the start of the edge).
@@ -25,16 +103,17 @@ export function createRoadMaterial( assets ) {
 		const kind = floor( info.x.add( 0.5 ) );
 		const isAvenue = band( 0.5, 1.5, kind, 0.01 ), isCross = step( 1.5, kind );
 
-		const big = valueNoise( xz.mul( 0.09 ) ), fine = valueNoise( xz.mul( 7 ) ), grain = valueNoise( xz.mul( 31 ) );
+		const big = valueNoise( xz.mul( 0.09 ) ), fine = fineNoise( xz.mul( 7 ) ).toVar(), grain = fineNoise( xz.mul( 31 ) ).toVar();
 		const detail = smoothstep( 0.12, 0.02, fx );
-		const albedo = vec3( 0.062, 0.062, 0.068 ).mul( big.mul( 0.5 ).add( 0.75 ) ).mul( fine.mul( 0.25 ).add( grain.mul( 0.3 ).mul( detail ) ).add( 0.72 ) ).toVar();
-		if ( tile ) albedo.assign( texture( tile.texture, xz.div( vec2( tile.meters[ 0 ], tile.meters[ 1 ] ) ) ).rgb.mul( big.mul( 0.4 ).add( 0.8 ) ).mul( 0.75 ) );
+		const albedo = vec3( 0.062, 0.062, 0.068 ).toVar();
+		if ( ! tile ) albedo.mulAssign( big.mul( 0.5 ).add( 0.75 ).mul( fine.mul( 0.25 ).add( grain.mul( 0.3 ).mul( detail ) ).add( 0.72 ) ) );
+		else albedo.assign( texture( tile.texture, xz.div( vec2( tile.meters[ 0 ], tile.meters[ 1 ] ) ) ).rgb.mul( big.mul( 0.4 ).add( 0.8 ) ).mul( 0.75 ) );
 
 		// repair patches and tyre tracks
 		const patch = step( 0.86, rand3( floor( xz.x.div( 5 ) ), floor( xz.y.div( 7 ) ), float( 3 ) ) );
 		albedo.mulAssign( mix( float( 1 ), float( 0.78 ), patch.mul( band( 0.08, 0.9, fract( xz.x.div( 5 ) ), 0.02 ) ).mul( band( 0.1, 0.8, fract( xz.y.div( 7 ) ), 0.02 ) ) ) );
 
-		const wear = valueNoise( xz.mul( 1.7 ) ).mul( 0.5 ).add( 0.5 );
+		const wear = fineNoise( xz.mul( 1.7 ) ).mul( 0.5 ).add( 0.5 );
 		const c1 = step( 0.5, info.w.mod( 2 ) ), c2 = step( 1.5, info.w );
 		const d1 = mix( float( 99 ), t, c1 ), d2 = mix( float( 99 ), len.sub( t ), c2 );
 		const dEnd = min( d1, d2 );
@@ -57,11 +136,16 @@ export function createRoadMaterial( assets ) {
 		// gutter dirt
 		albedo.mulAssign( mix( float( 1 ), smoothstep( 0, 0.7, half.sub( abs( x ) ) ).mul( 0.35 ).add( 0.65 ), float( 1 ).sub( isCross ) ) );
 
-		const pud = puddles( xz ).mul( U.wet ).toVar();
-		albedo.mulAssign( mix( float( 1 ), float( 0.55 ), U.wet ) );
-		const rough = mix( fine.mul( 0.12 ).add( 0.82 ), mix( float( 0.42 ), float( 0.05 ), pud ), U.wet );
-		const gloss = skyReflection( normalWorld, 0.03 ).mul( mix( float( 0 ), pud.mul( 0.8 ).add( 0.25 ), U.wet ) );
-		return { albedo, rough, emit: gloss };
+		// tyres keep two lanes a little drier
+		const film = U.damp.mul( mix( float( 1 ), float( 0.72 ), smoothstep( 0.45, 0.1, abs( abs( x ).sub( 2 ) ).sub( 0.75 ).abs() ).mul( isCross.oneMinus() ) ) ).toVar();
+		const pud = puddles( xz, U.damp ).toVar();
+		albedo.mulAssign( mix( float( 1 ), float( 0.5 ), film ) );
+		const rough = mix( fine.mul( 0.12 ).add( 0.82 ), mix( float( 0.58 ), float( 0.2 ), pud ), film );
+		// far away the kerbs are gold threads
+		const px = fwidth( x ).max( 0.02 ), w = max( float( 0.05 ), px );
+		const thread = smoothstep( w, w.mul( 0.2 ), abs( abs( x ).sub( half.sub( 0.2 ) ) ) ).mul( clamp( float( 0.3 ).div( w ), 0.15, 1 ) ).mul( isCross.oneMinus() );
+		const run = exp( fract( t.div( 120 ).sub( U.time.mul( 0.09 ) ).add( rand3( floor( xz.x.div( 200 ) ), floor( xz.y.div( 200 ) ), float( 5 ) ) ) ).mul( - 6 ) );
+		return { albedo, rough, emit: wetMirror( film, pud, grain, fine ), mirror: film, thread: GOLD.mul( thread ).mul( run.mul( 1.8 ).add( 0.35 ) ) };
 
 	} );
 
@@ -86,7 +170,7 @@ export function createBlockMaterial( assets, lake, basin ) {
 		const is = ( k ) => band( k - 0.5, k + 0.5, kind, 0.01 );
 		const d = min( info.y.sub( abs( p.x ) ), info.z.sub( abs( p.y ) ) ).toVar();
 		const fd = footprint( d, 0.3 ), fw = footprint( xz.x.add( xz.y ), 0.5 );
-		const big = valueNoise( xz.mul( 0.11 ) ), mid = valueNoise( xz.mul( 1.3 ) ), fine = valueNoise( xz.mul( 9 ) );
+		const big = valueNoise( xz.mul( 0.11 ) ), mid = fineNoise( xz.mul( 1.3 ) ).toVar(), fine = fineNoise( xz.mul( 9 ) ).toVar();
 		const near = smoothstep( 0.2, 0.03, fw );
 
 		const slabs = ( size ) => {
@@ -133,31 +217,49 @@ export function createBlockMaterial( assets, lake, basin ) {
 		albedo.assign( mix( albedo, kerb, float( 1 ).sub( aa( 0.26, d, fd ) ) ) );
 		albedo.mulAssign( band( 0.24, 0.29, d, fd ).mul( - 0.4 ).add( 1 ) );
 		const soft = max( is( SURFACE.grass ), isPark ).mul( aa( WORLD.sidewalk, d, fd ) );
-		const w = U.wet.mul( float( 1 ).sub( soft.mul( 0.8 ) ) );
-		const pud = puddles( xz.add( 40 ) ).mul( w );
-		albedo.mulAssign( mix( float( 1 ), float( 0.62 ), w ) );
-		return { albedo, rough: mix( float( 0.88 ), mix( float( 0.45 ), float( 0.08 ), pud ), w ), emit: skyReflection( normalWorld, 0.03 ).mul( pud ).mul( 0.8 ) };
+		const w = U.damp.mul( float( 1 ).sub( soft.mul( 0.85 ) ) ).mul( smoothstep( 0.4, 0.8, normalWorld.y ) ).toVar();
+		const pud = puddles( xz.add( 40 ), U.damp ).mul( smoothstep( 0.1, 0.5, w ) ).toVar();
+		albedo.mulAssign( mix( float( 1 ), float( 0.6 ), w ) );
+		return { albedo, rough: mix( float( 0.88 ), mix( float( 0.6 ), float( 0.2 ), pud ), w ), emit: wetMirror( w.mul( 0.7 ), pud, fine, mid ), mirror: w };
 
 	} );
 
 }
 
-/** Lake and harbour water: animated ripples, sky reflection, city glow. */
+/** Lake and harbour water: animated ripples that mirror the sky, the shore and its lights. */
 export function createWaterMaterial() {
 
-	const m = new MeshStandardNodeMaterial( { name: 'water' } );
-	return applyShade( m, () => {
+	const m = new MeshBasicNodeMaterial( { name: 'water' } );
+	m.colorNode = Fn( () => {
 
 		const xz = positionWorld.xz, t = U.time;
-		const fade = smoothstep( 260, 20, positionWorld.sub( cameraPosition ).length() );
-		const h = ( q ) => valueNoise( q.mul( 0.55 ).add( vec2( t.mul( 0.35 ), t.mul( 0.22 ) ) ) ).add( valueNoise( q.mul( 1.7 ).sub( vec2( t.mul( 0.5 ), t.mul( - 0.3 ) ) ) ).mul( 0.45 ) );
+		const dist = positionWorld.sub( cameraPosition ).length();
+		// ripples smaller than a pixel cannot be drawn: they go into the blur of the mirror instead of glittering
+		const px = max( fwidth( xz.x ), fwidth( xz.y ) ).toVar(), fade = smoothstep( 1.1, 0.15, px ).toVar(), small = smoothstep( 0.35, 0.06, px ).mul( 0.45 ).toVar();
+		const h = ( q ) => valueNoise( q.mul( 0.55 ).add( vec2( t.mul( 0.35 ), t.mul( 0.22 ) ) ) ).add( fineNoise( q.mul( 1.7 ).sub( vec2( t.mul( 0.5 ), t.mul( - 0.3 ) ) ) ).mul( small ) );
 		const e = 0.35, c = h( xz ).toVar();
-		const n = normalize( vec3( c.sub( h( xz.add( vec2( e, 0 ) ) ) ).mul( fade ).mul( 0.4 ), 1, c.sub( h( xz.add( vec2( 0, e ) ) ) ).mul( fade ).mul( 0.4 ) ) ).toVar();
-		const refl = skyReflection( n, 0.08 );
-		const glint = exp( max( viewDirWorld().reflect( n ).dot( U.sunDir ), 0 ).sub( 1 ).mul( 220 ) ).mul( U.sunColor ).mul( 1.6 );
-		return { albedo: vec3( 0.012, 0.045, 0.05 ), rough: float( 0.35 ), emit: refl.add( glint ) };
+		const slope = vec2( c.sub( h( xz.add( vec2( e, 0 ) ) ) ), c.sub( h( xz.add( vec2( 0, e ) ) ) ) ).mul( fade ).mul( 0.26 ).toVar();
+		ifDetail( 1, () => { slope.addAssign( rainRings( xz ).mul( 0.07 ).mul( U.rain ).mul( smoothstep( 40, 8, dist ) ) ); }, U.rain.greaterThan( 0.02 ) );
+		const n = normalize( vec3( slope.x, 1, slope.y ) ).toVar();
+		const v = viewDirWorld().toVar(), r = reflect( v, n ).toVar();
+		r.y.assign( max( r.y, 0.015 ) );
+		const f = pow( float( 1 ).sub( clamp( dot( v.negate(), n ), 0, 1 ) ), 4 ).mul( 0.92 ).add( 0.06 );
+		const seen = vec3( 0 ).toVar();
+		ifDetail( 1, () => { seen.assign( cityReflection( positionWorld, r, mix( float( 0.24 ), float( 0.16 ), fade ), float( 0.5 ), float( 3.4 ), U.march.zw ).rgb ); } ).Else( () => { seen.assign( envSample( r, float( 0.15 ) ) ); } );
+		// sun and moon are narrow paths; the standard lighting would whiten the whole lake at a grazing angle, hence a basic material
+		const glint = exp( max( dot( r, U.sunDir ), 0 ).sub( 1 ).mul( 220 ) ).mul( U.sunColor ).mul( 1.6 )
+			.add( exp( max( dot( r, U.moonDir ), 0 ).sub( 1 ).mul( mix( float( 40 ), float( 140 ), fade ) ) ).mul( U.night ).mul( U.rain.oneMinus() ).mul( vec3( 0.34, 0.36, 0.5 ) ) );
+		const body = vec3( 0.012, 0.045, 0.05 ).mul( envSample( vec3( 0, 1, 0 ), float( 1 ) ).add( U.sunColor.mul( max( U.sunDir.y, 0 ) ).mul( 0.9 ) ) );
+		// by day the sun lights the water from within (teal, brighter on the ripples that lean to it) and sparkles on the near ones; nothing of
+		// this at dusk, by night and in rain
+		const day = smoothstep( 0.12, 0.5, U.sunDir.y ).mul( U.rain.oneMinus() ).toVar();
+		const lean = dot( slope, U.sunDir.xz ).toVar();
+		const spark = smoothstep( 0.95, 0.995, dot( normalize( vec3( slope.x.mul( 8 ), 1, slope.y.mul( 8 ) ) ), normalize( U.sunDir.sub( v ) ) ) ).mul( small.mul( 2.2 ) );
+		const teal = vec3( 0.06, 0.195, 0.275 ).mul( clamp( lean.mul( 5 ).add( 1 ), 0.6, 1.5 ) ).add( U.sunColor.mul( spark ).mul( 0.9 ) );
+		return body.add( seen.mul( f ) ).add( glint ).add( teal.mul( day ) );
 
-	} );
+	} )();
+	return m;
 
 }
 

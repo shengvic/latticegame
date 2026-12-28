@@ -6,27 +6,28 @@ import { holdPose } from './ambient-poses.js';
 export const THINK_EVERY = 8;
 const RADIUS = 0.26;
 
-const _p = { x: 0, z: 0 };
-let _c = null, _blocked = false, _ax = 0, _az = 0, _ar = 0, _danger = null, _dangerSide = 0, _dangerT = 0, _weaver = null, _busy = false, _vx = 0, _vz = 0;
+/** What the callbacks look at: a point with a radius, and the seconds until the nearest danger. In an object, so that the numbers stay off the heap. */
+const _at = { x: NaN, z: NaN, r: NaN, t: NaN };
+let _c = null, _blocked = false, _danger = null, _dangerSide = 0, _weaver = null, _busy = false;
 
 function staticHit( s ) {
 
 	if ( s.kind === 'water' ) { _blocked = true; return true; }
-	let dx = _ax - s.x, dz = _az - s.z;
+	let dx = _at.x - s.x, dz = _at.z - s.z;
 	if ( s.shape === 'box' ) {
 
 		const lx = Math.abs( dx * s.cos - dz * s.sin ) - s.hx, lz = Math.abs( dx * s.sin + dz * s.cos ) - s.hz;
-		if ( lx > _ar || lz > _ar ) return;
+		if ( lx > _at.r || lz > _at.r ) return;
 
-	} else if ( dx * dx + dz * dz > ( _ar + s.r ) ** 2 ) return;
+	} else if ( dx * dx + dz * dz > ( _at.r + s.r ) ** 2 ) return;
 	_blocked = true;
 	return true;
 
 }
 
-function personHit( e ) { if ( e !== _c && ! e.dead && ( e.x - _ax ) ** 2 + ( e.z - _az ) ** 2 < ( _ar + e.radius ) ** 2 && e.moveSpeed < 0.6 ) { _blocked = true; return true; } }
+function personHit( e ) { if ( e !== _c && ! e.dead && ( e.x - _at.x ) ** 2 + ( e.z - _at.z ) ** 2 < ( _at.r + e.radius ) ** 2 && e.moveSpeed < 0.6 ) { _blocked = true; return true; } }
 
-function carHit( v ) { const dx = _ax - v.x, dz = _az - v.z; if ( v.vx * v.vx + v.vz * v.vz < 10 && Math.abs( dx * v.cos - dz * v.sin ) < v.hx + _ar && Math.abs( dx * v.sin + dz * v.cos ) < v.hz + _ar ) { _blocked = true; return true; } }
+function carHit( v ) { const dx = _at.x - v.x, dz = _at.z - v.z; if ( v.vx * v.vx + v.vz * v.vz < 10 && Math.abs( dx * v.cos - dz * v.sin ) < v.hx + _at.r && Math.abs( dx * v.sin + dz * v.cos ) < v.hz + _at.r ) { _blocked = true; return true; } }
 
 /** Vehicles that will run somebody over: too fast to stop in time. */
 function dangerTest( v ) {
@@ -39,18 +40,18 @@ function dangerTest( v ) {
 	if ( along < 0 || Math.abs( across ) > v.hx + 0.75 || front > sp * 1.15 ) return;
 	const calm = v.owner === 'traffic' && v.controller && ! ( v.controller.panic > 0 );
 	if ( calm && vv / ( 2 * Math.max( 0.2, front ) ) < 7 ) return; // it will manage to brake
-	if ( front / sp < _dangerT ) { _dangerT = front / sp; _danger = v; _dangerSide = across >= 0 ? 1 : - 1; }
+	if ( front / sp < _at.t ) { _at.t = front / sp; _danger = v; _dangerSide = across >= 0 ? 1 : - 1; }
 
 }
 
 function weaverTest( e ) { if ( e.faction === 'weaver' && ! e.dead ) { _weaver = e; return true; } }
 
-/** A car that reaches the crossing (point _ax, _az) soon. */
+/** A car that reaches the crossing (point _at.x, _at.z) soon. */
 function crossTest( v ) {
 
 	const vv = v.vx * v.vx + v.vz * v.vz;
 	if ( vv < 4 ) return;
-	const rx = _ax - v.x, rz = _az - v.z;
+	const rx = _at.x - v.x, rz = _at.z - v.z;
 	if ( ( rx * v.vx + rz * v.vz ) > 0 && Math.abs( rz * v.vx - rx * v.vz ) < 5 * Math.sqrt( vv ) ) { _busy = true; return true; }
 
 }
@@ -66,6 +67,8 @@ export class PedBrain {
 
 		this.system = system; this.game = system.game; this.city = system.game.world.city;
 		this.c = c;
+		// numbers that may hold a fraction start as one, see entities/vehicle.js
+		this.pace = this.nerve = this.lat = this.t = this.hurry = this.fx = this.fz = this.fear = this.detour = this.detourX = this.detourZ = this.cx = this.cz = this.check = this.waited = this.squeeze = NaN;
 		const rng = this.game.rng;
 		c.owner = 'ped'; c.controller = this; c.radius = RADIUS;
 		this.pace = c.kind === 'char_ped_elder' ? rng.range( 0.85, 1.15 ) : rng.range( 1.15, 1.75 );
@@ -163,7 +166,7 @@ export class PedBrain {
 	look( c, dt ) {
 
 		if ( this.fear > 0 && this.state !== 'cower' && this.state !== 'down' ) { this.fear -= dt; if ( this.fear <= 0 && this.state === 'flee' ) { this.state = 'walk'; if ( ( c.x - this.fx ) ** 2 + ( c.z - this.fz ) ** 2 < 30 * 30 ) this.fear = 3, this.state = 'flee'; } }
-		if ( this.state !== 'down' && this.state !== 'dodge' ) this._watch( c );
+		if ( this.state !== 'down' ) this._watch( c );
 
 		switch ( this.state ) {
 
@@ -192,22 +195,44 @@ export class PedBrain {
 	/** Danger from vehicles and Weavers. */
 	_watch( c ) {
 
-		_c = c; _danger = null; _dangerT = 9;
-		this.game.physics.queryEntities( c.x, c.z, 17, dangerTest, 'vehicle' );
-		if ( _danger && ! this.spot?.sit ) {
+		_c = c; _danger = null; _at.t = 9;
+		const mine = this.game.player.vehicle;
+		this.game.physics.around( c, 22, dangerTest, 'vehicle' );
+		if ( _danger ) {
 
 			const v = _danger, sp = v.velocity;
-			// (vz, -vx) x side points away from the path of the vehicle
-			const nx = - v.vz / sp * _dangerSide, nz = v.vx / sp * _dangerSide;
 			this.leaveSpot();
 			if ( this.state === 'cower' ) c.animator.stopShot( 0.1 );
-			this.state = 'dodge'; this.t = 0.5;
-			c.face( null ); c.setMove( nx, nz, 5.6 );
+			const on = this.state === 'dodge' && this._free( c, c._wish.x, c._wish.z, 0.75 ); // no second thoughts on the way
+			this.state = 'dodge'; this.t = 0.45;
+			if ( v === mine ) { this.fear = Math.max( this.fear, 2.5 + this.nerve * 2 ); this.fx = v.x; this.fz = v.z; }
+			if ( ! on ) this._jump( c, v, v.vx / sp, v.vz / sp );
 			return;
 
 		}
 
-		if ( this.system.weavers ) { _weaver = null; this.game.physics.queryEntities( c.x, c.z, 15, weaverTest, 'character' ); if ( _weaver ) this.scare( _weaver.x, _weaver.z, 9, true ); }
+		if ( this.system.weavers ) { _weaver = null; this.game.physics.around( c, 15, weaverTest, 'character' ); if ( _weaver ) this.scare( _weaver.x, _weaver.z, 9, true ); }
+
+	}
+
+	/**
+	 * Out of the way of vehicle `v` that comes along (ux, uz): to the nearer side of its path, slanting when something stands there, across
+	 * to the other side only while there is time for it. Looked at again at every look around, until the danger is over.
+	 */
+	_jump( c, v, ux, uz ) {
+
+		const side = ( c.z - v.z ) * ux - ( c.x - v.x ) * uz, off = Math.abs( side ), way = v.hx + c.radius + 0.15;
+		const sx = - uz * _dangerSide, sz = ux * _dangerSide, cross = ( off + way ) / 5.6 + 0.35 < _at.t;
+		c.face( null );
+		for ( let far = 1.5; far > 0.7; far -= 0.75 ) for ( let k = 0; k < ( cross ? WAYS.length : 6 ); k += 2 ) {
+
+			const x = sx * WAYS[ k ] + ux * WAYS[ k + 1 ], z = sz * WAYS[ k ] + uz * WAYS[ k + 1 ];
+			if ( this._free( c, x, z, 0.75 ) && ( far < 1 || this._free( c, x, z, far ) ) ) { c.setMove( x, z, 5.6 ); return; }
+
+		}
+
+		// nowhere to go: flat against whatever is there
+		c.setMove( sx, sz, off > way ? 0 : 5.6 );
 
 	}
 
@@ -226,7 +251,7 @@ export class PedBrain {
 			const lat = kind === 'walk' ? this.lat : ( kind === 'cross' ? this.lat * 7 : kind === 'alley' ? 0.85 + this.lat : this.lat * 4 ) * clamp( Math.min( ahead - 1.5, len - ahead ) / 3, 0, 1 );
 			tx = a.x + ux * ahead - uz * lat; tz = a.z + uz * ahead + ux * lat;
 
-		} else left = Math.hypot( tx - c.x, tz - c.z );
+		} else left = Math.sqrt( ( tx - c.x ) ** 2 + ( tz - c.z ) ** 2 );
 
 		if ( left < 0.7 ) { this._arrive( c, flee ); return; }
 
@@ -244,12 +269,12 @@ export class PedBrain {
 		let dx = tx - c.x, dz = tz - c.z;
 		if ( this.detour > 0 ) { this.detour -= dt; dx = this.detourX; dz = this.detourZ; } else {
 
-			const l = Math.hypot( dx, dz ) || 1;
+			const l = Math.sqrt( dx * dx + dz * dz ) || 1;
 			dx /= l; dz /= l;
-			if ( ! this._free( c, dx, dz ) ) for ( let k = 0; k < TURNS.length; k ++ ) {
+			if ( ! this._free( c, dx, dz, 0.75 ) ) for ( let k = 0; k < TURNS.length; k ++ ) {
 
 				const s = Math.sin( TURNS[ k ] ), q = Math.cos( TURNS[ k ] ), ex = dx * q + dz * s, ez = dz * q - dx * s;
-				if ( ! this._free( c, ex, ez ) ) continue;
+				if ( ! this._free( c, ex, ez, 0.75 ) ) continue;
 				dx = this.detourX = ex; dz = this.detourZ = ez; this.detour = 0.3;
 				break;
 
@@ -264,14 +289,14 @@ export class PedBrain {
 
 	}
 
-	/** Room for one step in direction (dx, dz)? */
-	_free( c, dx, dz ) {
+	/** Room `far` metres away in direction (dx, dz)? */
+	_free( c, dx, dz, far ) {
 
-		_blocked = false; _c = c; _ar = c.radius - 0.02;
-		_ax = c.x + dx * 0.75; _az = c.z + dz * 0.75;
-		this.game.physics.statics.query( _ax, _az, _ar, staticHit );
-		if ( ! _blocked ) this.game.physics.queryEntities( _ax, _az, 1, personHit, 'character' );
-		if ( ! _blocked ) this.game.physics.queryEntities( _ax, _az, 3.3, carHit, 'vehicle' );
+		_blocked = false; _c = c; _at.r = c.radius - 0.02;
+		_at.x = c.x + dx * far; _at.z = c.z + dz * far;
+		this.game.physics.statics.around( _at, 0.5, staticHit );
+		if ( ! _blocked ) this.game.physics.around( _at, 1, personHit, 'character' );
+		if ( ! _blocked ) this.game.physics.around( _at, 3.3, carHit, 'vehicle' );
 		return ! _blocked;
 
 	}
@@ -299,7 +324,7 @@ export class PedBrain {
 
 			const l = at.links[ k ], n = nodes[ l.to ];
 			let w;
-			if ( flee ) w = ( ( n.x - at.x ) * ( at.x - this.fx ) + ( n.z - at.z ) * ( at.z - this.fz ) ) / l.length / ( Math.hypot( at.x - this.fx, at.z - this.fz ) + 0.1 ) + 1.05 + ( l.kind === 'cross' ? - 0.2 : 0 );
+			if ( flee ) w = ( ( n.x - at.x ) * ( at.x - this.fx ) + ( n.z - at.z ) * ( at.z - this.fz ) ) / l.length / ( Math.sqrt( ( at.x - this.fx ) ** 2 + ( at.z - this.fz ) ** 2 ) + 0.1 ) + 1.05 + ( l.kind === 'cross' ? - 0.2 : 0 );
 			else w = ( l.kind === 'cross' ? 0.55 : l.kind === 'walk' ? 1 : 1.4 ) * ( n === from ? 0.03 : 1 ) * ( Math.abs( n.x ) > 566 || Math.abs( n.z ) > 566 ? 0.15 : 1 );
 			if ( flee ) { if ( w > bw ) { bw = w; best = l; } } else if ( ( sum += w ) * rng.next() < w ) best = l;
 
@@ -333,8 +358,8 @@ export class PedBrain {
 		if ( n.signal ) ok = redLeft( this.city, l.inter, l.axis ) > l.length / 2.1;
 		else {
 
-			_ax = ( this.from.x + this.to.x ) / 2; _az = ( this.from.z + this.to.z ) / 2; _busy = false;
-			this.game.physics.queryEntities( _ax, _az, 19, crossTest, 'vehicle' );
+			_at.x = ( this.from.x + this.to.x ) / 2; _at.z = ( this.from.z + this.to.z ) / 2; _busy = false;
+			this.game.physics.around( _at, 19, crossTest, 'vehicle' );
 			ok = ! _busy || this.waited > 7;
 
 		}
@@ -351,4 +376,6 @@ export class PedBrain {
 /** A walk target that stands for a spot: shaped like a graph node. */
 function _spotNode( brain, s ) { return s.asNode ??= { id: - 1, x: s.x, z: s.z, kind: 'spot', links: [ { to: s.node.id, kind: 'walk', inter: - 1, axis: null, length: Math.max( 0.1, Math.hypot( s.x - s.node.x, s.z - s.node.z ) ) } ], spotFor: s }; }
 
+/** Ways to jump aside: share to the side, share along the way the vehicle goes. */
+const WAYS = [ 1, 0, 0.8, 0.6, 0.8, - 0.6, - 1, 0, - 0.8, 0.6, - 0.8, - 0.6 ];
 const TURNS = [ 0.6, - 0.6, 1.1, - 1.1, 1.6, - 1.6 ];

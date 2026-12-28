@@ -1,4 +1,4 @@
-import { CanvasTexture, SRGBColorSpace, MeshStandardNodeMaterial, LinearMipmapLinearFilter } from 'three/webgpu';
+import { CanvasTexture, Color, SRGBColorSpace, MeshStandardNodeMaterial, LinearMipmapLinearFilter } from 'three/webgpu';
 import { texture, uv, float, attribute, floor, sin, step, dot, vec3, mix } from 'three/tsl';
 import { U, rand3, applyShade } from './tsl/common.js';
 import { RNG } from '../core/rng.js';
@@ -29,13 +29,23 @@ export function createSignAtlas( assets, seed = 7 ) {
 	const fit = ( text, max, size, weight = 800 ) => { do c.font = `${ weight } ${ size }px ${ font }`; while ( c.measureText( text ).width > max && -- size > 12 ); return size; };
 	c.textAlign = 'center'; c.textBaseline = 'middle';
 	const colors = { h: [], v: [], b: [] };
+	/** What a sign looks like as a light: its ground and its letters together, as saturated and bright as neon is. */
+	const neon = ( bg, fg ) => {
+
+		const a = new Color( bg ), b = new Color( fg ), l = {};
+		a.getHSL( l );
+		if ( l.s < 0.25 ) b.getHSL( l );
+		return a.setHSL( l.h, Math.max( 0.9, l.s ), 0.52 ).lerp( b, 0.08 ).getHex();
+
+	};
+	const tones = { h: [], v: [], b: [] };
 
 	NAMES.forEach( ( name, k ) => {
 
 		const x = k % H.cols * H.w, y = H.y + Math.floor( k / H.cols ) * H.h;
 		const [ bg, fg ] = INK[ ( k * 5 + r.int( 0, 2 ) ) % INK.length ];
 		const img = k < 8 ? assets.getTexture( 'tex_sign_' + ( k + 1 ) )?.image : null;
-		colors.h.push( img ? '#ffd9a0' : fg );
+		colors.h.push( img ? '#ffd9a0' : fg ); tones.h.push( img ? 0xffb060 : neon( bg, fg ) );
 		if ( img ) { c.drawImage( img, x, y, H.w, H.h ); return; }
 		c.fillStyle = bg; c.fillRect( x, y, H.w, H.h );
 		c.strokeStyle = fg; c.lineWidth = 5; c.strokeRect( x + 9, y + 9, H.w - 18, H.h - 18 );
@@ -48,7 +58,7 @@ export function createSignAtlas( assets, seed = 7 ) {
 
 		const x = k * V.w, y = V.y;
 		const [ bg, fg ] = INK[ ( k * 3 + 1 ) % INK.length ];
-		colors.v.push( fg );
+		colors.v.push( fg ); tones.v.push( neon( bg, fg ) );
 		c.fillStyle = bg; c.fillRect( x, y, V.w, V.h );
 		c.strokeStyle = fg; c.lineWidth = 6; c.strokeRect( x + 8, y + 8, V.w - 16, V.h - 16 );
 		c.fillStyle = fg;
@@ -63,7 +73,7 @@ export function createSignAtlas( assets, seed = 7 ) {
 		const x = k % B.cols * B.w, y = B.y + Math.floor( k / B.cols ) * B.h;
 		const img = assets.getTexture( 'tex_billboard_' + ( k + 1 ) )?.image;
 		const [ bg, fg ] = INK[ ( k * 3 + 3 ) % INK.length ];
-		colors.b.push( img ? '#c9d8ff' : fg );
+		colors.b.push( img ? '#c9d8ff' : fg ); tones.b.push( img ? 0x9fc0ff : neon( bg, fg ) );
 		if ( img ) { c.drawImage( img, x, y, B.w, B.h ); return; }
 		const g = c.createLinearGradient( x, y, x + B.w, y + B.h );
 		g.addColorStop( 0, bg ); g.addColorStop( 1, INK[ ( k * 3 + 5 ) % INK.length ][ 0 ] );
@@ -88,9 +98,9 @@ export function createSignAtlas( assets, seed = 7 ) {
 	};
 	return {
 		texture: tex,
-		shop: ( k ) => ( { ...rect( H, k % NAMES.length ), color: colors.h[ k % NAMES.length ] } ),
-		blade: ( k ) => ( { ...rect( { ...V, rows: 1 }, k % BLADES.length ), color: colors.v[ k % BLADES.length ] } ),
-		billboard: ( k ) => ( { ...rect( B, k % ADS.length ), color: colors.b[ k % ADS.length ] } )
+		shop: ( k ) => ( { ...rect( H, k % NAMES.length ), color: colors.h[ k % NAMES.length ], tone: tones.h[ k % NAMES.length ] } ),
+		blade: ( k ) => ( { ...rect( { ...V, rows: 1 }, k % BLADES.length ), color: colors.v[ k % BLADES.length ], tone: tones.v[ k % BLADES.length ] } ),
+		billboard: ( k ) => ( { ...rect( B, k % ADS.length ), color: colors.b[ k % ADS.length ], tone: tones.b[ k % ADS.length ] } )
 	};
 
 }
@@ -104,7 +114,7 @@ export function createSignMaterial( atlas ) {
 		const info = attribute( 'aInfo', 'vec4' );
 		const c = texture( atlas.texture, uv() ).rgb;
 		const beat = rand3( floor( U.time.mul( 9 ) ), info.x, float( 3 ) );
-		const flick = mix( float( 1 ), step( 0.35, beat ).mul( 0.8 ).add( 0.2 ), info.w.mul( step( 0.4, sin( U.time.mul( 0.9 ).add( info.x ) ) ) ).mul( U.steady.oneMinus() ) );
+		const flick = mix( float( 1 ), step( 0.35, beat ).mul( 0.8 ).add( 0.2 ), info.w.mul( step( 0.4, sin( U.time.mul( 0.9 ).add( info.x ) ) ) ).mul( U.steady.oneMinus() ).mul( U.stretch.oneMinus() ) );
 		const hot = dot( c, vec3( 0.33 ) ).add( 0.35 );
 		return { albedo: c.mul( 0.75 ), rough: float( 0.55 ), emit: c.mul( hot ).mul( info.y.mul( U.lamp ).add( info.z ) ).mul( flick ) };
 

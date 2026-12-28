@@ -1,15 +1,15 @@
-import { Group, InstancedMesh, InstancedBufferAttribute, BufferGeometry, Matrix4, Vector3, Quaternion, Euler, DynamicDrawUsage, MeshStandardNodeMaterial, MeshBasicNodeMaterial, AdditiveBlending, DoubleSide, FrontSide, PlaneGeometry } from 'three/webgpu';
-import { attribute, uv, vec3, vec4, float, floor, mix, step, smoothstep, sin, normalWorld, positionWorld, abs, Fn, texture } from 'three/tsl';
+import { Group, InstancedMesh, InstancedBufferAttribute, BufferGeometry, Matrix4, Vector3, Quaternion, Euler, MeshStandardNodeMaterial, MeshBasicNodeMaterial, AdditiveBlending, DoubleSide, FrontSide, PlaneGeometry } from 'three/webgpu';
+import { attribute, uv, vec3, vec4, float, floor, mix, step, smoothstep, sin, normalWorld, positionWorld, abs, Fn, materialReference } from 'three/tsl';
 import { VEHICLE_DEFS } from './vehicle-defs.js';
 import { buildVehicleGeometry, PART } from './vehicle-models.js';
 import { U, applyShade, band, skyReflection, upgradeMaterial } from '../world/tsl/common.js';
-import { SHADOW_LAYER, pickLod, uploadRange } from '../core/culling.js';
+import { shareNodes } from '../core/share-nodes.js';
+import { SHADOW_LAYER, freeze, pickLod, uploadRange, INSTANCE_USAGE } from '../core/culling.js';
 
 /** Drawn instances per definition and detail level; the nearest ones win when there are more. */
 const CAPACITY = 128;
 const _root = new Matrix4(), _body = new Matrix4(), _node = new Matrix4(), _out = new Matrix4(), _t = new Matrix4();
 const _q = new Quaternion(), _e = new Euler( 0, 0, 0, 'YXZ' ), _p = new Vector3(), _one = new Vector3( 1, 1, 1 );
-const byDistance = ( a, b ) => a.lodDistance - b.lodDistance;
 
 /** Paint, glass and lamps of the procedural vehicles; iPaint = body colour, iState = (headlights, brake, siren, damage). */
 function createVehicleMaterial() {
@@ -50,11 +50,16 @@ function upgradeVehicleMaterial( source, mask, isBody ) {
 	const paint = attribute( 'iPaint', 'vec3' ), clean = smoothstep( 0.35, 1, attribute( 'iState', 'vec4' ).w ).mul( - 0.85 ).add( 1 );
 	let tint = vec3( 1 );
 	// the smoothstep removes the JPEG noise around black and white
-	if ( mask && isBody ) tint = mix( vec3( 1 ), paint, smoothstep( 0.06, 0.94, texture( mask, uv() ).r ) );
-	else if ( String( source.name ).toLowerCase().includes( 'paint' ) ) tint = paint;
+	const masked = !! mask && isBody, painted = String( source.name ).toLowerCase().includes( 'paint' );
+	if ( masked ) tint = mix( vec3( 1 ), paint, smoothstep( 0.06, 0.94, materialReference( 'tintMask', 'texture' ).r ) );
+	else if ( painted ) tint = paint;
 	const m = upgradeMaterial( source, { tint: tint.mul( clean ) } );
-	if ( isBody && m.isMeshStandardNodeMaterial && ! m.userData.gloss ) { m.userData.gloss = true; m.emissiveNode = m.emissiveNode.add( skyReflection( normalWorld, 0.05 ).mul( clean ).mul( 0.5 ) ); }
-	return m;
+	if ( m.userData.shared ) return m;
+	m.userData.shared = true;
+	if ( masked ) m.tintMask = mask;
+	const gloss = isBody && m.isMeshStandardNodeMaterial;
+	if ( gloss ) m.emissiveNode = m.emissiveNode.add( skyReflection( normalWorld, 0.05 ).mul( clean ).mul( 0.5 ) );
+	return shareNodes( m, `vehicle ${ masked ? 'mask' : painted ? 'paint' : '' } ${ gloss ? 'gloss' : '' }` );
 
 }
 
@@ -87,7 +92,8 @@ function createGlowMaterial( pool ) {
  * that use the coarsest level. Vehicles never own meshes; they own an empty `group` (transform root) that other modules
  * may attach things to (smoke, sirens, markers).
  *
- * `sets[id] = { real, lamps, levels: part[][], shadow: part[], distances }`, part = { node: 'body' | 'fork' | 'wheels', mesh, n, items: [{ local, pivot, steers }] }
+ * `sets[id] = { real, lamps, levels: part[][], shadow: part[], distances }`, part = { node: 'body' | 'fork' | 'wheels', mesh, n, items: [{ local, pivot, steers }] };
+ * `n` instances are written per frame, `moved` / `painted` say how many of the first ones differ from what the GPU has
  */
 export class VehicleRenderer {
 
@@ -99,10 +105,16 @@ export class VehicleRenderer {
 		this._material = createVehicleMaterial();
 		this.sets = {};
 		this._visible = [];
+		/** All parts of all sets in one list, see _list(). */
+		this._all = [];
 		for ( const def of Object.values( VEHICLE_DEFS ) ) this.sets[ def.id ] = this._build( def );
 		this.glow = this._instanced( new PlaneGeometry( 1, 1 ), createGlowMaterial( false ), CAPACITY * 4, 'vehicle_glow' );
 		this.pool = this._instanced( new PlaneGeometry( 1, 1 ).rotateX( - Math.PI / 2 ), createGlowMaterial( true ), CAPACITY, 'vehicle_pool' );
 		this.glow.castShadow = this.pool.castShadow = false;
+		this._glow = { mesh: this.glow, n: 0, moved: 0, painted: 0 };
+		this._pool = { mesh: this.pool, n: 0, moved: 0, painted: 0 };
+		this._list();
+		freeze( this.group );
 		game.render.culler.attach( game.world.env.sun );
 		game.events.on( 'assets:model', ( { id } ) => this.adopt( id ) );
 
@@ -116,9 +128,12 @@ export class VehicleRenderer {
 		const old = this.sets[ id ];
 		for ( const part of [ ...old.levels.flat(), ...old.shadow ] ) { part.mesh.removeFromParent(); part.mesh.dispose(); }
 		this.sets[ id ] = this._build( def );
+		this._list();
 		this.game.render.warmUp( this.sets[ id ].levels.flat().map( ( p ) => p.mesh ) );
 
 	}
+
+	_list() { this._all = [ ...Object.values( this.sets ).flatMap( ( s ) => [ ...s.levels.flat(), ...s.shadow ] ), this._glow, this._pool ]; }
 
 	_instanced( geometry, material, capacity, name ) {
 
@@ -127,8 +142,8 @@ export class VehicleRenderer {
 		g.index = geometry.index;
 		for ( const k in geometry.attributes ) g.setAttribute( k, geometry.attributes[ k ] );
 		g.boundingSphere = geometry.boundingSphere;
-		g.setAttribute( 'iPaint', new InstancedBufferAttribute( new Float32Array( capacity * 3 ), 3 ).setUsage( DynamicDrawUsage ) );
-		g.setAttribute( 'iState', new InstancedBufferAttribute( new Float32Array( capacity * 4 ), 4 ).setUsage( DynamicDrawUsage ) );
+		g.setAttribute( 'iPaint', new InstancedBufferAttribute( new Float32Array( capacity * 3 ), 3 ).setUsage( INSTANCE_USAGE ) );
+		g.setAttribute( 'iState', new InstancedBufferAttribute( new Float32Array( capacity * 4 ), 4 ).setUsage( INSTANCE_USAGE ) );
 		const mesh = this._mesh( g, material, capacity, name );
 		mesh.receiveShadow = true;
 		return mesh;
@@ -138,8 +153,8 @@ export class VehicleRenderer {
 	_mesh( geometry, material, capacity, name ) {
 
 		const mesh = new InstancedMesh( geometry, material, capacity );
-		mesh.instanceMatrix.setUsage( DynamicDrawUsage );
-		mesh.name = name; mesh.count = 0; mesh.visible = false; mesh.frustumCulled = false; mesh.castShadow = false;
+		mesh.instanceMatrix.setUsage( INSTANCE_USAGE );
+		mesh.name = name; mesh.count = 0; mesh.visible = false; mesh.static = true; mesh.frustumCulled = false; mesh.castShadow = false;
 		mesh.matrixAutoUpdate = false;
 		this.group.add( mesh );
 		return mesh;
@@ -155,7 +170,7 @@ export class VehicleRenderer {
 		g.boundingSphere = geometry.boundingSphere;
 		const mesh = this._mesh( g, shadowMaterials[ side ] ?? shadowMaterials[ FrontSide ], CAPACITY * items.length, 'vehicle_shadow' );
 		mesh.layers.set( SHADOW_LAYER ); mesh.castShadow = true;
-		return { node, items, mesh, n: 0 };
+		return { node, items, mesh, n: 0, moved: 0, painted: 0 };
 
 	}
 
@@ -170,7 +185,7 @@ export class VehicleRenderer {
 			for ( const l of model.lods ) { const parts = this._modelParts( def, l.root, model.mask, levels[ 0 ] ); if ( parts ) { levels.push( parts ); distances.push( l.distance ); } }
 
 		} else levels = [ this._proceduralParts( def ) ];
-		const make = ( p ) => ( { node: p.node, items: p.items, mesh: this._instanced( p.geometry, p.material, CAPACITY * p.items.length, def.id ), n: 0 } );
+		const make = ( p ) => ( { node: p.node, items: p.items, mesh: this._instanced( p.geometry, p.material, CAPACITY * p.items.length, def.id ), n: 0, moved: 0, painted: 0 } );
 		return { real, lamps: real ? realLamps( def, model.anchors ) : def.lamps, levels: levels.map( ( parts ) => parts.map( make ) ), shadow: levels[ levels.length - 1 ].map( ( p ) => this._shadowPart( p ) ), distances };
 
 	}
@@ -219,41 +234,46 @@ export class VehicleRenderer {
 	/** Fills the instance buffers from the interpolated vehicle transforms. Call after every syncRender(). */
 	update( vehicles, camera ) {
 
-		for ( const id in this.sets ) { const s = this.sets[ id ]; for ( const l of s.levels ) for ( const p of l ) p.n = 0; for ( const p of s.shadow ) p.n = 0; }
-		this.glow.n = 0; this.pool.n = 0;
+		const all = this._all;
+		for ( let i = 0; i < all.length; i ++ ) { const p = all[ i ]; p.n = p.moved = p.painted = 0; }
 		const { quality, render } = this.game, cull = render.culler, list = this._visible;
 		cull.sync();
-		const max = quality.drawDistance * 0.6;
+		const max = quality.drawDistance * 0.6, q = cull.at;
 		list.length = 0;
 
 		for ( let i = 0; i < vehicles.length; i ++ ) {
 
 			const v = vehicles[ i ], r = v.render;
 			if ( v.hidden || v.removed ) continue;
-			const d = Math.hypot( r.x - cull.x, r.z - cull.z ), h = v.def.size[ 2 ];
-			v.seen = d < max && cull.sees( r.x, r.y + h / 2, r.z, v.radius + 0.4 );
-			v.shadowed = cull.casts( r.x, r.y + h / 2, r.z, v.radius, h, quality.vehicleShadow );
+			const dx = r.x - cull.x, dz = r.z - cull.z, h = v.def.size[ 2 ];
+			q[ 0 ] = r.x; q[ 1 ] = r.y + h / 2; q[ 2 ] = r.z; q[ 3 ] = v.radius + 0.4; q[ 4 ] = h;
+			v.seen = dx * dx + dz * dz < max * max && cull.seesAt();
+			q[ 3 ] = v.radius;
+			v.shadowed = cull.castsAt( quality.vehicleShadow );
 			if ( ! v.seen && ! v.shadowed ) continue;
-			v.lodDistance = cull.distance( r.x, r.y, r.z );
+			q[ 1 ] = r.y;
+			v.lodDistance = cull.distanceAt();
+			// front to back, and the closest ones get the instances if there are too many
+			let k = list.length;
 			list.push( v );
+			for ( ; k > 0 && list[ k - 1 ].lodDistance > v.lodDistance; k -- ) list[ k ] = list[ k - 1 ];
+			list[ k ] = v;
 
 		}
 
-		list.sort( byDistance ); // front to back, and the closest ones get the instances if there are too many
 		for ( let i = 0; i < list.length; i ++ ) this._write( list[ i ], quality.lodScale );
-
-		for ( const id in this.sets ) { const s = this.sets[ id ]; for ( const l of s.levels ) for ( const p of l ) this._commit( p.mesh, p.n ); for ( const p of s.shadow ) this._commit( p.mesh, p.n ); }
-		this._commit( this.glow, this.glow.n ); this._commit( this.pool, this.pool.n );
+		for ( let i = 0; i < all.length; i ++ ) this._commit( all[ i ] );
 
 	}
 
-	_commit( mesh, n ) {
+	/** Uploads the instances of a part, but only up to the last one that changed. */
+	_commit( part ) {
 
-		mesh.count = n; mesh.visible = n > 0;
-		if ( n === 0 ) return;
-		uploadRange( mesh.instanceMatrix, n );
-		const { iPaint, iState } = mesh.geometry.attributes;
-		if ( iPaint ) { uploadRange( iPaint, n ); uploadRange( iState, n ); }
+		const { mesh, n } = part;
+		if ( mesh.count !== n ) mesh.count = n;
+		mesh.visible = n > 0;
+		if ( part.moved > 0 ) uploadRange( mesh.instanceMatrix, part.moved );
+		if ( part.painted > 0 ) { const { iPaint, iState } = mesh.geometry.attributes; uploadRange( iPaint, part.painted ); uploadRange( iState, part.painted ); }
 
 	}
 
@@ -274,65 +294,74 @@ export class VehicleRenderer {
 	_parts( parts, v ) {
 
 		const r = v.render;
-		for ( const part of parts ) for ( const item of part.items ) {
+		for ( let k = 0; k < parts.length; k ++ ) {
 
-			if ( part.node === 'body' ) { this._instance( part, item, v, _body ); continue; }
-			const [ x, y, z ] = item.pivot;
-			_e.set( part.node === 'wheels' ? r.spin : 0, item.steers ? r.steer : 0, 0 );
-			_node.compose( _p.set( x, y, z ), _q.setFromEuler( _e ), _one ).premultiply( part.node === 'wheels' ? _root : _body );
-			this._instance( part, item, v, _node );
+			const part = parts[ k ], { items, node } = part;
+			for ( let i = 0; i < items.length; i ++ ) {
+
+				const item = items[ i ];
+				let m = _body;
+				if ( node !== 'body' ) {
+
+					const { pivot } = item;
+					_e.set( node === 'wheels' ? r.spin : 0, item.steers ? r.steer : 0, 0 );
+					m = _node.compose( _p.set( pivot[ 0 ], pivot[ 1 ], pivot[ 2 ] ), _q.setFromEuler( _e ), _one ).premultiply( node === 'wheels' ? _root : _body );
+
+				}
+
+				if ( part.n >= part.mesh.instanceMatrix.count ) return;
+				const n = part.n ++;
+				place( part, n, item.local ? _out.multiplyMatrices( m, item.local ) : m );
+				if ( part.mesh.geometry.attributes.iPaint ) paint( part, n, v.color, v.lights ? 1 : 0, v.braking ? 1 : 0, v.sirenOn ? 1 : 0, 1 - v.health / v.def.health );
+
+			}
 
 		}
 
 	}
 
-	_instance( part, item, v, matrix ) {
+	/** One lamp glow at (x, y, z) of the car whose transform is in _body. */
+	_flare( x, y, z, w, h, color, strength ) {
 
-		const m = part.mesh.instanceMatrix;
-		if ( part.n >= m.count ) return;
-		const i = part.n ++;
-		if ( item.local ) matrix = _out.multiplyMatrices( matrix, item.local );
-		matrix.toArray( m.array, i * 16 );
-		const { iPaint, iState } = part.mesh.geometry.attributes;
-		if ( ! iPaint ) return;
-		iPaint.setXYZ( i, v.color.r, v.color.g, v.color.b );
-		iState.setXYZW( i, v.lights ? 1 : 0, v.braking ? 1 : 0, v.sirenOn ? 1 : 0, 1 - v.health / v.def.health );
+		const part = this._glow;
+		if ( strength <= 0.01 || part.n >= part.mesh.instanceMatrix.count ) return;
+		const n = part.n ++;
+		place( part, n, _node.compose( _p.set( x, y, z ), _q.identity(), _s.set( w, h, 1 ) ).premultiply( _body ) );
+		paint( part, n, color, strength, 0, 0, 0 );
 
 	}
 
 	_lights( v ) {
 
 		const { head, tail, siren } = this.lamps( v.def ), dark = U.lamp.value;
-		const add = ( mesh, x, y, z, w, h, r, g, b, s ) => {
-			if ( s <= 0.01 || mesh.n >= mesh.instanceMatrix.count ) return;
-			const i = mesh.n ++;
-			_node.compose( _p.set( x, y, z ), _q.identity(), _s.set( w, h === null ? 1 : h, h === null ? w : 1 ) ).premultiply( _body );
-			_node.toArray( mesh.instanceMatrix.array, i * 16 );
-			mesh.geometry.attributes.iPaint.setXYZ( i, r, g, b );
-			mesh.geometry.attributes.iState.setXYZW( i, s, 0, 0, 0 );
-		};
-		if ( v.lights ) for ( const s of head.x ? BOTH : ONE ) add( this.glow, s * head.x, head.y, head.z + 0.06, 0.62, 0.62, 1, 0.86, 0.6, 0.35 + dark * 0.6 );
-		const t = ( v.lights ? 0.25 : 0 ) + ( v.braking ? 0.9 : 0 );
-		for ( const s of tail.x ? BOTH : ONE ) add( this.glow, s * tail.x, tail.y, tail.z - 0.05, 0.6, 0.45, 1, 0.08, 0.04, t * ( 0.4 + dark * 0.6 ) );
+		if ( v.lights ) {
+
+			const s = 0.35 + dark * 0.6;
+			this._flare( - head.x, head.y, head.z + 0.06, 0.62, 0.62, WARM, s );
+			if ( head.x ) this._flare( head.x, head.y, head.z + 0.06, 0.62, 0.62, WARM, s );
+
+		}
+
+		const t = ( ( v.lights ? 0.25 : 0 ) + ( v.braking ? 0.9 : 0 ) ) * ( 0.4 + dark * 0.6 );
+		this._flare( - tail.x, tail.y, tail.z - 0.05, 0.6, 0.45, RED, t );
+		if ( tail.x ) this._flare( tail.x, tail.y, tail.z - 0.05, 0.6, 0.45, RED, t );
 
 		// the procedural patrol car blinks in its material, the real one gets two glows over its light bar
 		if ( v.sirenOn && siren ) {
 
-			const a = Math.sin( this.game.time * 14 ) > 0, { x, y, z } = siren, s = 0.75 + dark * 0.35;
-			add( this.glow, a ? - x : x, y, z, 1.5, 0.8, a ? 1 : 0.12, 0.12, a ? 0.08 : 1, s );
-			add( this.glow, a ? - x : x, y, z, 0.5, 0.3, 1, 0.8, a ? 0.7 : 1, s );
+			const a = Math.sin( this.game.time * 14 ) > 0, x = a ? - siren.x : siren.x, s = 0.75 + dark * 0.35;
+			this._flare( x, siren.y, siren.z, 1.5, 0.8, a ? SIREN[ 0 ] : SIREN[ 1 ], s );
+			this._flare( x, siren.y, siren.z, 0.5, 0.3, a ? SIREN[ 2 ] : SIREN[ 3 ], s );
 
 		}
 
-		if ( v.lights && dark > 0.05 && this.pool.n < CAPACITY ) {
+		if ( v.lights && dark > 0.05 && this._pool.n < CAPACITY ) {
 
-			const L = v.def.kind === 'scooter' ? 8 : 13, W = v.def.kind === 'scooter' ? 2.6 : 5.5;
-			const i = this.pool.n ++;
+			// the player's reaches further: the one real headlight (render.js) does next to nothing to a road it only grazes
+			const own = v === this.game.player.vehicle ? 1.45 : 1, L = ( v.def.kind === 'scooter' ? 8 : 13 ) * own, W = v.def.kind === 'scooter' ? 2.6 : 5.5, n = this._pool.n ++;
 			// plane lies on the ground with uv.y growing towards -Z, so it is turned to start at the bumper
-			_node.compose( _p.set( 0, 0.035, head.z + L / 2 ), _q.setFromEuler( _e.set( 0, Math.PI, 0 ) ), _s.set( W, 1, L ) ).premultiply( _root );
-			_node.toArray( this.pool.instanceMatrix.array, i * 16 );
-			this.pool.geometry.attributes.iPaint.setXYZ( i, 1, 0.82, 0.55 );
-			this.pool.geometry.attributes.iState.setXYZW( i, 0.2 * dark, 0, 0, 0 );
+			place( this._pool, n, _node.compose( _p.set( 0, 0.035, head.z + L / 2 ), _q.setFromEuler( _e.set( 0, Math.PI, 0 ) ), _s.set( W, 1, L ) ).premultiply( _root ) );
+			paint( this._pool, n, BEAM, 0.2 * own * dark, 0, 0, 0 );
 
 		}
 
@@ -340,7 +369,31 @@ export class VehicleRenderer {
 
 }
 
-const _s = new Vector3(), BOTH = [ - 1, 1 ], ONE = [ 0 ];
+/** Writes the matrix of instance `n` and notes whether the GPU has to hear about it. */
+function place( part, n, matrix ) {
+
+	const out = part.mesh.instanceMatrix.array, m = matrix.elements;
+	let changed = false;
+	for ( let i = 0, o = n * 16; i < 16; i ++, o ++ ) { const f = Math.fround( m[ i ] ); if ( out[ o ] !== f ) { out[ o ] = f; changed = true; } }
+	if ( changed ) part.moved = n + 1;
+
+}
+
+/** Same for colour and state (headlights, brake, siren, damage). */
+function paint( part, n, color, x, y, z, w ) {
+
+	const { iPaint, iState } = part.mesh.geometry.attributes, c = iPaint.array, s = iState.array, i = n * 3, o = n * 4;
+	const r = Math.fround( color.r ), g = Math.fround( color.g ), b = Math.fround( color.b ), fx = Math.fround( x ), fw = Math.fround( w );
+	if ( c[ i ] === r && c[ i + 1 ] === g && c[ i + 2 ] === b && s[ o ] === fx && s[ o + 1 ] === y && s[ o + 2 ] === z && s[ o + 3 ] === fw ) return;
+	c[ i ] = r; c[ i + 1 ] = g; c[ i + 2 ] = b; s[ o ] = fx; s[ o + 1 ] = y; s[ o + 2 ] = z; s[ o + 3 ] = fw;
+	part.painted = n + 1;
+
+}
+
+const _s = new Vector3();
+const WARM = { r: 1, g: 0.86, b: 0.6 }, RED = { r: 1, g: 0.08, b: 0.04 }, BEAM = { r: 1, g: 0.82, b: 0.55 };
+/** Left and right half of the light bar: halo, halo, core, core. */
+const SIREN = [ { r: 1, g: 0.12, b: 0.08 }, { r: 0.12, g: 0.12, b: 1 }, { r: 1, g: 0.8, b: 0.7 }, { r: 1, g: 0.8, b: 1 } ];
 
 /** Lamp centres measured on the hand-built models, for manifests without anchors; the procedural ones use `lamps` of vehicle-defs.js. */
 const LAMPS = {

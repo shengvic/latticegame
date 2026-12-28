@@ -1,5 +1,5 @@
 import { Fn, attribute, uv, vec2, vec3, vec4, float, cos, sin, exp, max, min, mix, smoothstep, step, pow, abs, select, sqrt, cross, normalize, cameraPosition, cameraWorldMatrix, texture, varyingProperty } from 'three/tsl';
-import { FX, InstanceRing, QUAD, CELL, PRISM, createInstancedMesh, createFxMaterial, fogAt, fxOutput, lampLight, getAtlas, atlasUV, toRGB, rng, rand, srand } from './fx-core.js';
+import { FX, InstanceRing, QUAD, CELL, PRISM, createInstancedMesh, createFxMaterial, fogAt, fxOutput, lampLight, getAtlas, atlasUV, blastLight, toRGB, rng, rand, srand, GRACE, READY, OPT, OPT_COUNT, OPT_DX, OPT_DY, OPT_DZ, OPT_SPREAD, OPT_SCALE, OPT_LIFE, OPT_ALPHA, OPT_FLOOR, opt } from './fx-core.js';
 
 /**
  * Pooled GPU particles. A particle is written once into an instanced ring buffer; the vertex shader evaluates its whole life in closed form
@@ -31,7 +31,7 @@ export const PRESETS = {
 	/** Rubber smoke: pale, low, spreads on the ground. */
 	tyre: { count: 1, soft: true, cells: [ 0, 1, 2, 3 ], life: [ 0.8, 1.5 ], size: [ 0.35, 0.6 ], grow: 4.2, speed: [ 0.2, 0.9 ], up: 0.35, box: 0.12, gravity: - 0.35, drag: 1.8, spin: 0.9, fadeIn: 0.08, add: 0, lit: 1, wind: 0.8, c0: [ [ 0.62, 0.62, 0.64 ] ], c1: [ [ 0.7, 0.7, 0.72 ] ], alpha: 0.4 },
 	/** Heavy black smoke of burning vehicles and explosions. */
-	soot: { count: 4, soft: true, cells: [ 0, 1, 2, 3 ], life: [ 2.4, 4.2 ], size: [ 0.9, 1.5 ], grow: 3.6, speed: [ 0.3, 1.1 ], up: 1.4, box: 0.3, gravity: - 2.6, drag: 0.9, spin: 0.5, fadeIn: 0.12, add: 0, lit: 1, wind: 1.2, c0: [ [ 0.05, 0.045, 0.05 ] ], c1: [ [ 0.15, 0.145, 0.16 ] ], alpha: 0.92 },
+	soot: { count: 4, soft: true, cells: [ 0, 1, 2, 3 ], life: [ 2.8, 5.2 ], size: [ 0.9, 1.5 ], grow: 3.9, speed: [ 0.3, 1.1 ], up: 1.4, box: 0.3, gravity: - 2.6, drag: 0.9, spin: 0.5, fadeIn: 0.12, add: 0, lit: 1, wind: 1.2, c0: [ [ 0.05, 0.045, 0.05 ] ], c1: [ [ 0.15, 0.145, 0.16 ] ], alpha: 0.92 },
 	fire: { count: 6, soft: true, cells: [ 4, 5 ], life: [ 0.35, 0.75 ], size: [ 0.5, 0.9 ], grow: 1.5, speed: [ 0.2, 0.9 ], up: 1.6, box: 0.25, gravity: - 4, drag: 1.6, spin: 1.1, fadeIn: 0.1, add: 0.8, lit: 0, wind: 0.5, c0: [ [ 2.6, 0.95, 0.2 ] ], c1: [ [ 0.95, 0.17, 0.035 ] ], alpha: 0.85 },
 	/** Explosion fireball: big, fast, brakes hard, cools to dark red. */
 	fireball: { count: 14, soft: true, cells: [ 4, 5, 0, 2 ], life: [ 0.45, 0.95 ], size: [ 1, 1.7 ], grow: 2.5, speed: [ 2, 7.5 ], up: 2.5, box: 0.5, gravity: - 3.2, drag: 3.6, spin: 1.3, fadeIn: 0.03, add: 0.6, lit: 0, wind: 0.2, c0: [ [ 3, 1.05, 0.17 ], [ 2.5, 0.72, 0.1 ] ], c1: [ [ 0.62, 0.13, 0.035 ] ], alpha: 0.95 },
@@ -44,6 +44,10 @@ export const PRESETS = {
 	shard: { count: 10, cells: [ 8, 9, 8, 9, 13 ], life: [ 0.7, 1.7 ], size: [ 0.05, 0.13 ], grow: 0.35, speed: [ 0.5, 2.6 ], up: 0.7, box: 0.12, gravity: - 1.1, drag: 1.5, spin: 5, tumble: true, fadeIn: 0.03, add: 0.75, lit: 0, prism: true, c0: PRISM, c1: PRISM, alpha: 0.95 },
 	/** Loose glowing threads. */
 	thread: { count: 6, cells: [ 10 ], life: [ 0.9, 2.1 ], size: [ 0.3, 0.7 ], grow: 1.5, speed: [ 0.2, 1 ], up: 0.8, box: 0.15, gravity: - 1.3, drag: 1.3, spin: 0.9, fadeIn: 0.12, add: 1, lit: 0, c0: PRISM, c1: PRISM, alpha: 0.85 },
+	/** Water thrown up by tyres: pale, low, hangs behind the vehicle and takes the light of the street. */
+	spray: { count: 1, soft: true, cells: [ 0, 1, 2, 3 ], life: [ 0.35, 0.75 ], size: [ 0.22, 0.4 ], grow: 4.4, speed: [ 0.3, 1.1 ], up: 0.9, box: 0.1, gravity: 1.6, drag: 2.4, spin: 1.2, fadeIn: 0.06, add: 0.25, lit: 1, wind: 0.6, c0: [ [ 0.62, 0.68, 0.74 ] ], c1: [ [ 0.66, 0.72, 0.78 ] ], alpha: 0.3 },
+	/** Thin shell of pressed air around a blast. */
+	ring: { count: 1, soft: true, cells: [ 14 ], life: [ 0.32, 0.36 ], size: [ 1.2, 1.4 ], grow: 8, speed: [ 0, 0 ], up: 0, gravity: 0, drag: 0.1, spin: 0, fadeIn: 0.02, add: 0.9, lit: 0, c0: [ [ 1.1, 0.75, 0.5 ] ], c1: [ [ 0.4, 0.36, 0.4 ] ], alpha: 0.4 },
 	splash: { count: 6, cells: [ 6, 7 ], life: [ 0.25, 0.5 ], size: [ 0.03, 0.06 ], grow: 0.8, speed: [ 0.7, 2.2 ], up: 1.7, gravity: 9.8, drag: 0.4, stretch: 0.03, bounce: false, add: 0.15, lit: 1, c0: [ [ 0.75, 0.82, 0.9 ] ], c1: [ [ 0.75, 0.82, 0.9 ] ], alpha: 0.5 },
 	debris: { count: 8, cells: [ 13, 8, 9 ], life: [ 1.2, 2.6 ], size: [ 0.06, 0.18 ], grow: 1, speed: [ 1.5, 6 ], up: 3, box: 0.15, gravity: 11, drag: 0.35, spin: 8, tumble: true, bounce: true, add: 0, lit: 1, c0: [ [ 0.12, 0.12, 0.13 ], [ 0.25, 0.23, 0.21 ] ], c1: [ [ 0.1, 0.1, 0.1 ] ], alpha: 1 },
 	glass: { count: 10, cells: [ 8, 9 ], life: [ 0.7, 1.4 ], size: [ 0.02, 0.05 ], grow: 1, speed: [ 1, 4 ], up: 1.4, box: 0.1, gravity: 10, drag: 0.4, spin: 10, tumble: true, bounce: true, add: 0.4, lit: 1, c0: [ [ 0.7, 0.95, 1 ] ], c1: [ [ 0.6, 0.8, 0.9 ] ], alpha: 0.8 },
@@ -53,13 +57,61 @@ export const PRESETS = {
 	ember: { count: 4, cells: [ 6 ], life: [ 1, 2.4 ], size: [ 0.02, 0.05 ], grow: 0.4, speed: [ 0.3, 1.3 ], up: 1.4, box: 0.4, gravity: - 1.4, drag: 0.8, spin: 0, wind: 1.5, add: 1, lit: 0, c0: [ [ 6, 2.2, 0.4 ] ], c1: [ [ 3, 0.5, 0.06 ] ], alpha: 1 }
 };
 
-const EMPTY = {};
 const SOFT = 0, SMALL = 1;
+
+/**
+ * Ready-made particles of every preset, FIXED numbers each, for spread, scale and life 1 at the origin. emit() copies one after the other and
+ * adds the numbers of the call; the vertex shader puts both together. So the script does no arithmetic per particle: as long as the browser
+ * has not compiled a function (or has thrown the compiled one away), every fraction it computes is an object on the heap.
+ *   pA random offset, upward speed   pB random velocity, life   pC size at birth and at the end, angle, spin   pD gravity, drag, bounces, stretch
+ *   pE colour at birth, alpha        pF later colour, cell      pG additive, lit, -, mode
+ * Mode is packed: whole part 0 sprite, 1 tumbling chip, 2 prismatic chip; fraction = fade-in share; wind sits in the sign-free tens.
+ * The CALL numbers behind them: pH place, birth   pI velocity, spread   pJ scale, life factor, alpha factor, ground   pK tint, 0 = none / 1 / share left at the end
+ */
+const FIXED = 28, CALL = new Float32Array( 16 ), TABLE = new Map();
+for ( const name in PRESETS ) {
+
+	const p = PRESETS[ name ], box = p.box ?? 0, ready = [];
+	// muzzle flashes and streaks keep their heading, everything else starts turned at random
+	const upright = p.cells[ 0 ] === CELL.muzzle || p.cells[ 0 ] > 3 && ! p.tumble && ! p.soft;
+	const mode = ( p.prism ? 2 : p.tumble ? 1 : 0 ) + Math.min( 0.99, p.fadeIn ?? 0 ) + 10 * Math.round( ( p.wind ?? 0 ) * 10 );
+	for ( let i = p.soft ? 48 : 96; i > 0; i -- ) {
+
+		// uniform direction on the sphere
+		const cy = srand(), an = rng.next() * 6.2832, sy = Math.sqrt( 1 - cy * cy ), sp = rand( p.speed[ 0 ], p.speed[ 1 ] ), size = rand( p.size[ 0 ], p.size[ 1 ] ), v = 0.82 + rng.next() * 0.36;
+		const k = Math.floor( rng.next() * p.c0.length ), c0 = p.c0[ k ], c1 = p.c1[ Math.min( k, p.c1.length - 1 ) ];
+		ready.push( Float32Array.of(
+			srand() * box, srand() * box, srand() * box, p.up * ( 0.6 + rng.next() * 0.8 ),
+			sy * Math.cos( an ) * sp, cy * sp, sy * Math.sin( an ) * sp, rand( p.life[ 0 ], p.life[ 1 ] ),
+			size, size * p.grow, upright ? srand() * 0.5 : rng.next() * 6.2832, ( p.spin ?? 0 ) * srand(),
+			p.gravity, p.drag, p.bounce ? 1 : 0, p.stretch ?? 0,
+			c0[ 0 ] * v, c0[ 1 ] * v, c0[ 2 ] * v, p.alpha,
+			c1[ 0 ] * v, c1[ 1 ] * v, c1[ 2 ] * v, p.cells[ Math.floor( rng.next() * p.cells.length ) ],
+			p.add, p.lit, v, mode
+		) );
+
+	}
+
+	// a tint on a fading preset still cools down
+	TABLE.set( name, { segment: p.soft ? SOFT : SMALL, count: p.count, longest: p.life[ 1 ], cools: ! p.lit && ! p.prism, ready } );
+
+}
+
+/** Options given as a plain object. */
+function unpack( o, count ) {
+
+	if ( o === undefined ) { opt( count ); return; }
+	opt( o.count ?? count, o.dx, o.dy, o.dz, o.spread, o.scale, o.color ?? null );
+	if ( o.life !== undefined ) OPT[ OPT_LIFE ] = o.life;
+	if ( o.alpha !== undefined ) OPT[ OPT_ALPHA ] = o.alpha;
+	if ( o.floor !== undefined ) OPT[ OPT_FLOOR ] = o.floor;
+
+}
 
 export function createParticles( game ) {
 
-	const ring = new InstanceRing( [ BUDGET.ultra[ 0 ], BUDGET.ultra[ 1 ] ], [ 'pA', 'pB', 'pC', 'pD', 'pE', 'pF', 'pG' ] );
-	let mesh = null, density = 1, range2 = 1e4, frameBudget = 0, frameLimit = 500;
+	const ring = new InstanceRing( [ BUDGET.ultra[ 0 ], BUDGET.ultra[ 1 ] ], [ 'pA', 'pB', 'pC', 'pD', 'pE', 'pF', 'pG', 'pH', 'pI', 'pJ', 'pK' ], [ FIXED + 3 ] );
+	let mesh = null, density = 1, range2 = 1e4, frameBudget = 0, frameLimit = 500, turn = 0;
 	const stats = { emitted: 0, dropped: 0 };
 
 	function applyQuality() {
@@ -79,56 +131,58 @@ export function createParticles( game ) {
 	 *   scale    size factor              life    life factor        alpha  opacity factor
 	 *   floor    ground height; default is the pavement / road under the point
 	 */
-	function emit( preset, x, y, z, opts = EMPTY ) {
+	function emit( preset, x, y, z, opts ) {
 
-		const p = PRESETS[ preset ];
-		if ( ! p || mesh === null ) return 0;
-		const cam = game.render.camera.position;
-		const d2 = ( x - cam.x ) ** 2 + ( y - cam.y ) ** 2 + ( z - cam.z ) ** 2;
+		const p = TABLE.get( preset );
+		if ( p === undefined || mesh === null ) return 0;
+		if ( opts !== READY ) unpack( opts, p.count );
+		const cam = game.render.camera.position, wanted = OPT[ OPT_COUNT ];
+		const ex = x - cam.x, ey = y - cam.y, ez = z - cam.z, d2 = ex * ex + ey * ey + ez * ez;
 		if ( d2 > range2 ) return 0;
 		// far bursts need fewer sprites
-		let n = ( opts.count ?? p.count ) * density * ( d2 > 4900 ? 0.5 : 1 );
-		n = Math.floor( n ) + ( rng.next() < n % 1 ? 1 : 0 );
-		if ( n < 1 ) { if ( ( opts.count ?? p.count ) >= 1 ) n = 1; else return 0; }
+		const exact = wanted * density * ( d2 > 4900 ? 0.5 : 1 );
+		let n = Math.floor( exact + rng.next() );
+		if ( n < 1 ) { if ( wanted >= 1 ) n = 1; else return 0; }
 		if ( n > frameBudget ) { stats.dropped += n - frameBudget; n = frameBudget; if ( n <= 0 ) return 0; }
 		frameBudget -= n;
 		stats.emitted += n;
 
-		const a = ring.array, seg = p.soft ? SOFT : SMALL, now = FX.time.value;
-		const bx = opts.dx ?? 0, by = opts.dy ?? 0, bz = opts.dz ?? 0, spread = opts.spread ?? 1, scale = opts.scale ?? 1, lifeK = opts.life ?? 1;
-		const floor = opts.floor ?? game.world.city.groundHeight( x, z );
-		const tint = opts.color !== undefined && opts.color !== null ? toRGB( opts.color ) : null;
-		const box = ( p.box ?? 0 ) * scale;
+		const now = FX.time.value, c = CALL;
+		c[ 0 ] = x; c[ 1 ] = y; c[ 2 ] = z; c[ 3 ] = now;
+		c[ 4 ] = OPT[ OPT_DX ]; c[ 5 ] = OPT[ OPT_DY ]; c[ 6 ] = OPT[ OPT_DZ ]; c[ 7 ] = OPT[ OPT_SPREAD ];
+		c[ 8 ] = OPT[ OPT_SCALE ]; c[ 9 ] = OPT[ OPT_LIFE ]; c[ 10 ] = OPT[ OPT_ALPHA ];
+		c[ 11 ] = OPT[ OPT_FLOOR ] === OPT[ OPT_FLOOR ] ? OPT[ OPT_FLOOR ] : game.world.city.groundHeight( x, z );
+		if ( READY.color === null ) c[ 15 ] = 0; else { const rgb = toRGB( READY.color ); c[ 12 ] = rgb[ 0 ]; c[ 13 ] = rgb[ 1 ]; c[ 14 ] = rgb[ 2 ]; c[ 15 ] = p.cools ? 0.45 : 1; }
+		// the slots of a burst are free again together, when its longest possible particle is gone
+		const a = ring.array, { death } = ring, { ready, segment } = p, end = now + p.longest * OPT[ OPT_LIFE ] + GRACE;
 		for ( let i = 0; i < n; i ++ ) {
 
-			const o = ring.alloc( seg );
-			// uniform direction on the sphere
-			const cy = srand(), an = rng.next() * 6.2832, sy = Math.sqrt( 1 - cy * cy ), sp = rand( p.speed[ 0 ], p.speed[ 1 ] ) * spread;
-			const vy = by + cy * sp + p.up * ( 0.6 + rng.next() * 0.8 ) * Math.min( 1, spread );
-			const py = Math.max( floor + 0.01, y + srand() * box );
-			const life = rand( p.life[ 0 ], p.life[ 1 ] ) * lifeK;
-			ring.keep( life );
-			const size = rand( p.size[ 0 ], p.size[ 1 ] ) * scale;
-			a[ o ] = x + srand() * box; a[ o + 1 ] = py; a[ o + 2 ] = z + srand() * box; a[ o + 3 ] = now;
-			a[ o + 4 ] = bx + sy * Math.cos( an ) * sp; a[ o + 5 ] = vy; a[ o + 6 ] = bz + sy * Math.sin( an ) * sp; a[ o + 7 ] = life;
-			a[ o + 8 ] = size; a[ o + 9 ] = size * p.grow; a[ o + 10 ] = p.cells[ 0 ] === CELL.muzzle || p.cells[ 0 ] > 3 && ! p.tumble && ! p.soft ? srand() * 0.5 : rng.next() * 6.2832; a[ o + 11 ] = ( p.spin ?? 0 ) * srand();
-			a[ o + 12 ] = p.gravity; a[ o + 13 ] = p.drag; a[ o + 14 ] = floor; a[ o + 15 ] = p.stretch ?? 0;
-			const v = 0.82 + rng.next() * 0.36;
-			const k0 = p.c0.length === 1 ? 0 : Math.floor( rng.next() * p.c0.length );
-			const c0 = tint ?? p.c0[ k0 ], c1 = tint ?? p.c1[ Math.min( k0, p.c1.length - 1 ) ];
-			// a tint on a fading preset still cools down
-			const k1 = tint && ! p.lit && ! p.prism ? 0.45 : 1;
-			a[ o + 16 ] = c0[ 0 ] * v; a[ o + 17 ] = c0[ 1 ] * v; a[ o + 18 ] = c0[ 2 ] * v; a[ o + 19 ] = p.alpha * ( opts.alpha ?? 1 );
-			a[ o + 20 ] = c1[ 0 ] * v * k1; a[ o + 21 ] = c1[ 1 ] * v * k1; a[ o + 22 ] = c1[ 2 ] * v * k1; a[ o + 23 ] = p.cells[ Math.floor( rng.next() * p.cells.length ) ];
-			let land = 0;
-			if ( p.bounce ) land = Math.max( 0.001, ( vy + Math.sqrt( vy * vy + 2 * p.gravity * Math.max( 0, py - floor ) ) ) / p.gravity );
-			a[ o + 24 ] = p.add; a[ o + 25 ] = p.lit; a[ o + 26 ] = land;
-			// packed: whole part 0 sprite, 1 tumbling chip, 2 prismatic chip; fraction = fade-in share. Wind sits in the sign-free tens.
-			a[ o + 27 ] = ( p.prism ? 2 : p.tumble ? 1 : 0 ) + Math.min( 0.99, p.fadeIn ?? 0 ) + 10 * Math.round( ( p.wind ?? 0 ) * 10 );
+			const o = ring.alloc( segment );
+			a.set( ready[ ( turn = turn + 1 & 0xffff ) % ready.length ], o );
+			a.set( c, o + FIXED );
+			death[ ring.last ] = end;
 
 		}
 
 		return n;
+
+	}
+
+	/**
+	 * Behind the loading screen: lets the browser compile emit() for every kind of call. Until it has, each fraction inside is an object on
+	 * the heap, and the first explosion of a game would pay for that.
+	 */
+	function rehearse() {
+
+		const c = game.render.camera.position, names = Object.keys( PRESETS ), tint = [ 1, 0.5, 0.2 ];
+		for ( let i = 0; i < 1600; i ++ ) {
+
+			frameBudget = frameLimit;
+			emit( names[ i % names.length ], c.x + ( i % 5 === 0 ? 80 : 2.5 ), 1.2, c.z + 0.5, opt( 1.5 + i % 3, 0.1 * ( i % 7 ), 0.4, - 0.3, 0.5 + 0.1 * ( i % 9 ), 1.1, i % 4 === 1 ? tint : i % 4 === 3 ? 0xffd24a : null ) );
+
+		}
+
+		ring.clear(); stats.emitted = stats.dropped = 0; frameBudget = frameLimit;
 
 	}
 
@@ -145,6 +199,7 @@ export function createParticles( game ) {
 			mesh = createInstancedMesh( 'fx_particles', QUAD, ring, createParticleMaterial(), 4 );
 			game.render.scene.add( mesh );
 			applyQuality();
+			rehearse();
 			game.events.on( 'quality:change', applyQuality );
 
 		},
@@ -167,6 +222,7 @@ function createParticleMaterial() {
 	const m = createFxMaterial( 'fx_particles' );
 	const A = attribute( 'pA', 'vec4' ), B = attribute( 'pB', 'vec4' ), C = attribute( 'pC', 'vec4' ), D = attribute( 'pD', 'vec4' );
 	const E = attribute( 'pE', 'vec4' ), F = attribute( 'pF', 'vec4' ), G = attribute( 'pG', 'vec4' );
+	const H = attribute( 'pH', 'vec4' ), I = attribute( 'pI', 'vec4' ), J = attribute( 'pJ', 'vec4' ), K = attribute( 'pK', 'vec4' );
 
 	const vUv = varyingProperty( 'vec4', 'vFxUv' ); // atlas uv, height above ground / fade size, additive
 	const vCol = varyingProperty( 'vec4', 'vFxCol' ), vFog = varyingProperty( 'vec4', 'vFxFog' );
@@ -174,32 +230,41 @@ function createParticleMaterial() {
 
 	m.positionNode = Fn( () => {
 
-		const life = max( B.w, 0.001 );
-		const raw = FX.time.sub( A.w );
-		const alive = raw.greaterThanEqual( 0 ).and( raw.lessThan( B.w ) );
+		// the ready-made particle and the call that made it
+		const floorY = J.w, g = D.x, scale = J.x, span = B.w.mul( J.y ).toVar();
+		const start = H.xyz.add( A.xyz.mul( scale ) ).toVar();
+		start.y.assign( max( start.y, floorY.add( 0.01 ) ) );
+		const v0 = I.xyz.add( B.xyz.mul( I.w ) ).add( vec3( 0, A.w.mul( min( I.w, 1 ) ), 0 ) ).toVar();
+		// moment of the landing
+		const land = D.z.mul( max( v0.y.add( sqrt( max( v0.y.mul( v0.y ).add( g.mul( 2 ).mul( start.y.sub( floorY ) ) ), 0 ) ) ).div( max( g, 0.01 ) ), 0.001 ) ).toVar();
+		const tinted = step( 0.01, K.w ), early = mix( E.xyz, K.xyz.mul( G.z ), tinted ), late = mix( F.xyz, K.xyz.mul( G.z ).mul( K.w ), tinted );
+
+		const life = max( span, 0.001 );
+		const raw = FX.time.sub( H.w );
+		const alive = raw.greaterThanEqual( 0 ).and( raw.lessThan( span ) ).and( J.y.greaterThan( 0 ) );
 		const age = raw.clamp( 0, life ).toVar(), t = age.div( life ).toVar();
-		const g = D.x, k = D.y.clamp( 0.02, 20 ), floorY = D.z;
+		const k = D.y.clamp( 0.02, 20 );
 		const windMode = G.w.div( 10 ).floor().toVar(), mode = G.w.sub( windMode.mul( 10 ) ).toVar();
 		const chip = step( 1, mode ), prism = step( 2, mode ), fadeIn = mode.fract();
 
 		// closed form of dv/dt = -k v - g
 		const ek = exp( k.mul( age ).negate() ).toVar(), e = float( 1 ).sub( ek ).div( k ).toVar();
-		const p = A.xyz.add( B.xyz.mul( e ) ).toVar();
+		const p = start.add( v0.mul( e ) ).toVar();
 		p.y.subAssign( g.mul( age.sub( e ) ).div( k ) );
 		p.xz.addAssign( FX.wind.mul( windMode.mul( 0.1 ) ).mul( age ).mul( smoothstep( 0, 1.5, age ) ) );
-		const vel = vec3( B.x.mul( ek ), B.y.mul( ek ).sub( g.mul( e ) ), B.z.mul( ek ) ).toVar();
+		const vel = vec3( v0.x.mul( ek ), v0.y.mul( ek ).sub( g.mul( e ) ), v0.z.mul( ek ) ).toVar();
 
 		// chips and sparks land once and hop; vertical motion ignores drag so that the landing time is exact
-		const land = G.z, bounce = step( 0.0005, land ), t2 = max( age.sub( land ), 0 );
-		const vb = g.mul( land ).sub( B.y ).mul( 0.33 );
+		const bounce = D.z, t2 = max( age.sub( land ), 0 );
+		const vb = g.mul( land ).sub( v0.y ).mul( 0.33 );
 		const after = step( land, age );
-		const yFall = A.y.add( B.y.mul( age ) ).sub( g.mul( age ).mul( age ).mul( 0.5 ) );
+		const yFall = start.y.add( v0.y.mul( age ) ).sub( g.mul( age ).mul( age ).mul( 0.5 ) );
 		const yHop = floorY.add( max( vb.mul( t2 ).sub( g.mul( t2 ).mul( t2 ).mul( 0.5 ) ), 0 ) ).add( 0.015 );
 		p.y.assign( mix( p.y, mix( yFall, yHop, after ), bounce ) );
 		const vyHop = vb.sub( g.mul( t2 ) ).mul( step( g.mul( t2 ), vb.mul( 2 ) ) );
-		vel.y.assign( mix( vel.y, mix( B.y.sub( g.mul( age ) ), vyHop, after ), bounce ) );
+		vel.y.assign( mix( vel.y, mix( v0.y.sub( g.mul( age ) ), vyHop, after ), bounce ) );
 
-		const size = mix( C.x, C.y, float( 1 ).sub( float( 1 ).sub( t ).mul( float( 1 ).sub( t ) ) ) ).toVar();
+		const size = mix( C.x, C.y, float( 1 ).sub( float( 1 ).sub( t ).mul( float( 1 ).sub( t ) ) ) ).mul( scale ).toVar();
 		const soft = step( F.w, 5.5 );
 		// big sprites stay above the ground instead of cutting into it
 		p.y.assign( mix( p.y, max( p.y, floorY.add( size.mul( 0.3 ) ) ), soft ) );
@@ -227,9 +292,9 @@ function createParticleMaterial() {
 		const fade = smoothstep( 0, max( fadeIn, 0.0001 ), t ).mul( float( 1 ).sub( mix( t.mul( t ).mul( t ), t.mul( t ), soft ) ) );
 		// sprites that would fill the screen fade out in front of the camera
 		const near = mix( float( 1 ), smoothstep( 0.25, 1.1, dist.div( size ) ), soft );
-		const col = mix( E.xyz, F.xyz, smoothstep( 0, 0.55, t ) );
-		const light = mix( vec3( 1 ), FX.ambient.add( lampLight( p ) ), G.y );
-		vCol.assign( vec4( col.mul( light ), E.w.mul( fade ).mul( near ) ) );
+		const col = mix( early, late, smoothstep( 0, 0.55, t ) );
+		const light = mix( vec3( 1 ), FX.ambient.add( lampLight( p ) ).add( blastLight( p ) ), G.y );
+		vCol.assign( vec4( col.mul( light ), E.w.mul( J.z ).mul( fade ).mul( near ) ) );
 		vUv.assign( vec4( atlasUV( F.w, uv() ), world.y.sub( floorY ).div( max( size.mul( 0.45 ), 0.02 ) ).add( float( 1 ).sub( soft ).mul( 9 ) ), G.x ) );
 		vMisc.assign( vec4( t.mul( soft ), prism, max( G.y, chip.mul( float( 1 ).sub( prism ) ) ), glint ) );
 		vFog.assign( fogAt( p ) );

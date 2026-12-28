@@ -7,11 +7,15 @@ export async function run( page, h ) {
 		const g = window.__game, E = g.systems.enforcers._debug;
 		// every enforcer that appears is checked at birth: distance, on screen, inside a building
 		g.__births = [];
+		// a Weaver may step out in front of the player, but only where a seam was announced in time
+		g.__seams = [];
+		g.events.on( 'seam:open', ( e ) => g.__seams.push( { x: e.x, z: e.z, at: g.time, seconds: e.seconds } ) );
 		g.events.on( 'entity:add', ( { entity: e } ) => queueMicrotask( () => {} ) || ( g.__fresh ??= [] ).push( e ) );
 		g.__check = () => { for ( const e of g.__fresh ?? [] ) {
 
 			if ( e.removed || e.owner !== 'enforcer' || e.vehicle ) continue;
 			let inside = false; g.physics.statics.query( e.x, e.z, 0, ( c ) => { if ( c.kind === 'building' && Math.abs( c.x - e.x ) < c.hx && Math.abs( c.z - e.z ) < c.hz ) inside = true; } );
+			if ( e.kind === 'char_weaver' && g.__seams.some( ( q ) => Math.hypot( q.x - e.x, q.z - e.z ) < 1 && Math.abs( g.time - q.at - q.seconds ) < 0.1 ) && ! inside ) { g.__stepped = ( g.__stepped ?? 0 ) + 1; continue; }
 			g.__births.push( { kind: e.kind ?? e.def.id, d: Math.round( Math.hypot( e.x - g.player.x, e.z - g.player.z ) ), seen: E.visible( e.x, e.z, 1.7 ), inside } );
 
 		} g.__fresh = []; };
@@ -50,7 +54,7 @@ export async function run( page, h ) {
 		const r = await page.evaluate( ( level ) => {
 
 			const g = window.__game, d = g.debug, E = g.systems.enforcers, p = g.player;
-			g.systems.trace.clear(); E.clear(); g.__park(); p.character.health = 100; p.character.invulnerable = true; g.__births = [];
+			g.systems.trace.clear(); E.clear(); g.__park(); p.character.health = 100; p.character.invulnerable = true; g.__births = []; g.__stepped = 0;
 			d.giveAll(); g.systems.combat.equip( 'pistol' ); // unarmed the guards would simply arrest the player
 			d.setTrace( level );
 			let first = null, near = 999, seenAt = null, moved = 0;
@@ -60,7 +64,7 @@ export async function run( page, h ) {
 			const ms = ( performance.now() - t0 ) / 240;
 			const finite = [ ...g.entities.characters, ...g.entities.vehicles ].every( ( e ) => Number.isFinite( e.x + e.z + e.heading + e.vx + e.vz ) );
 			p.character.invulnerable = false;
-			return { level: g.systems.trace.level, first, seenAt, near: Math.round( near ), by, births: g.__births, finite, ms: + ms.toFixed( 3 ) };
+			return { level: g.systems.trace.level, first, seenAt, near: Math.round( near ), by, births: g.__births, stepped: g.__stepped, finite, ms: + ms.toFixed( 3 ) };
 
 		}, level );
 		const bad = r.births.filter( ( b ) => b.inside || b.seen || b.d < 50 );
@@ -68,7 +72,7 @@ export async function run( page, h ) {
 		h.assert( r.level === level && r.first !== null && r.first < 6 && r.near < 22 && r.seenAt !== null, `response at level ${ level }` );
 		h.assert( ! bad.length, `spawned in view, too close or inside a building ${ JSON.stringify( bad ) }` );
 		h.assert( r.finite && r.ms < 1, `finite, cost ${ r.ms } ms` );
-		if ( level >= 4 ) h.assert( r.by.char_weaver >= 1 || r.births.some( ( b ) => b.kind === 'char_weaver' ), 'weavers appear' );
+		if ( level >= 4 ) h.assert( r.by.char_weaver >= 1 || r.births.some( ( b ) => b.kind === 'char_weaver' ) || r.stepped > 0, 'weavers appear' );
 		if ( level === 4 ) await h.shot( `20-level4-foot-${ h.backend }` );
 
 	}
@@ -126,10 +130,13 @@ export async function run( page, h ) {
 		g.systems.trace.clear(); E.clear(); g.__births = [];
 		const l = g.world.city.nearestLane( 76, 330, { heading: Math.PI } ); d.teleport( l.x, l.z, l.heading );
 		d.spawnVehicle( 'veh_hatch', l.x, l.z, l.heading ); d.enterNearestVehicle( 5 );
-		const v = p.vehicle, city = g.world.city, pt = { x: 0, z: 0, heading: 0 }; let lane = l.lane, s = l.s, hadBlock = false;
+		const v = p.vehicle, city = g.world.city, pt = { x: 0, z: 0, heading: 0 }; let lane = l.lane, s = l.s, hadBlock = false, still = 0, back = 0;
 		// a simple autopilot that follows lanes and turns at random
 		v.controller = null; p.inputEnabled = false;
-		// this measures driving: a blast next to the car must not end the run (healing every step cannot stop a single big hit)
+		// This measures driving at level 4: the autopilot sees nobody, so whom it runs over is no choice of a player. When that brings
+		// level 5 it is taken back to 4 at once, but only while they see the player, so that it tells them nothing new.
+		out.raised = 0; const holdLevel = () => { const T = g.systems.trace; if ( T.level > 4 && T.seen ) { out.raised ++; T.setLevel( 4 ); } };
+		// a blast next to the car must not end the run (healing every step cannot stop a single big hit)
 		const hits = { n: 0, max: 0 }; v.damage = ( a ) => { hits.n ++; hits.max = Math.max( hits.max, a ); }; out.hits = hits;
 		g.__drive = ( secs ) => { for ( let k = 0; k < secs * 60; k ++ ) {
 
@@ -137,8 +144,10 @@ export async function run( page, h ) {
 			while ( Math.hypot( pt.x - v.x, pt.z - v.z ) < 9 ) { s += 1; if ( s > lane.length ) { s = 0; lane = city.lane( lane.next[ g.rng.int( 0, lane.next.length - 1 ) ] ); } city.sampleLane( lane, s, pt ); }
 			const e = Math.atan2( Math.sin( Math.atan2( pt.x - v.x, pt.z - v.z ) - v.heading ), Math.cos( Math.atan2( pt.x - v.x, pt.z - v.z ) - v.heading ) );
 			const want = Math.abs( e ) > 0.25 || lane.kind === 'connector' ? 9 : 19;
-			d.setInput( null ); p.inputEnabled = true; d.setInput( { throttle: v.speed < want ? 1 : 0, brake: v.speed > want + 3 ? 1 : 0, steer: Math.max( - 1, Math.min( 1, - e * 2.2 ) ) } );
-			p.character.health = 1000; g.debug.step( 1 / 60 ); g.__check();
+			// like any driver it backs out of what it is wedged into: a chase of a car that stands still measures nothing
+			still = Math.abs( v.speed ) < 1 ? still + 1 : 0; if ( still > 90 ) { back = 100; still = 0; out.wedged = ( out.wedged ?? 0 ) + 1; }
+			d.setInput( null ); p.inputEnabled = true; d.setInput( back -- > 0 ? { throttle: 0, brake: 1, steer: Math.sign( e ) || 1 } : { throttle: v.speed < want ? 1 : 0, brake: v.speed > want + 3 ? 1 : 0, steer: Math.max( - 1, Math.min( 1, - e * 2.2 ) ) } );
+			p.character.health = 1000; g.debug.step( 1 / 60 ); g.__check(); holdLevel();
 
 		} };
 		d.setTrace( 4 );
@@ -148,7 +157,8 @@ export async function run( page, h ) {
 			const act = S.filter( ( q ) => ! q.fixed && ! q.gone && ! q.leaving );
 			out.maxSuv = Math.max( out.maxSuv, act.length );
 			if ( E._debug.block && ! hadBlock ) out.blocks ++; hadBlock = !! E._debug.block;
-			if ( t > 12 ) { out.samples ++; if ( act.some( ( q ) => q.dist < 45 ) ) out.near ++; if ( act.some( ( q ) => q.fails >= 3 ) ) out.stuck ++; }
+			if ( t > 12 ) { out.samples ++; if ( act.some( ( q ) => q.dist < 45 ) ) out.near ++; // a crew that got out next to a car that stands still has parked, it is not stuck
+				if ( act.some( ( q ) => q.fails >= 3 && ! ( q.mode === 'parked' && Math.abs( v.speed ) < 3 ) ) ) out.stuck ++; }
 			for ( const q of act ) g.physics.statics.query( q.v.x, q.v.z, 0, ( c ) => { if ( c.kind === 'building' && Math.abs( c.x - q.v.x ) < c.hx && Math.abs( c.z - q.v.z ) < c.hz ) out.inside ++; } );
 
 		}

@@ -1,6 +1,6 @@
-import { MeshStandardNodeMaterial, Vector2 } from 'three/webgpu';
-import { attribute, uv, vec2, vec3, float, floor, fract, mix, max, min, abs, step, smoothstep, clamp, texture, uniformArray, normalWorld, dot, sin, positionWorld } from 'three/tsl';
-import { U, rand3, valueNoise, band, footprint, aa, skyReflection, applyShade } from './common.js';
+import { MeshStandardNodeMaterial, Matrix4, Vector2 } from 'three/webgpu';
+import { attribute, uv, vec2, vec3, float, floor, fract, mix, max, min, abs, step, smoothstep, clamp, texture, uniformArray, normalWorld, dot, sin, exp, cross, sign, fwidth, positionWorld, cameraPosition, materialReference, Fn, If } from 'three/tsl';
+import { U, ifDetail, rand3, valueNoise, band, footprint, aa, skyReflection, viewDirWorld, getCityMap, mapUV, applyShade, threadsShow, TEAL, MAGENTA, GOLD } from './common.js';
 
 /**
  * Facade shaders. Geometry contract (see mesh-builder.js):
@@ -34,13 +34,126 @@ const inputs = () => {
 };
 
 /** Rain streaks, grime towards the ground and blotchy paint. */
-const weathering = ( p, seed ) => {
+const weathering = ( p, seed ) => Fn( () => {
 
-	const streak = valueNoise( vec2( p.x.mul( 2.3 ).add( seed ), p.y.mul( 0.18 ) ) );
-	const blotch = valueNoise( p.mul( 0.45 ).add( seed.mul( 0.37 ) ) );
-	return float( 0.8 ).add( streak.mul( 0.13 ) ).add( blotch.mul( 0.14 ) );
+	const out = valueNoise( p.mul( 0.45 ).add( seed.mul( 0.37 ) ) ).mul( 0.14 ).add( 0.865 ).toVar();
+	ifDetail( 1, () => {
+
+		const streak = valueNoise( vec2( p.x.mul( 0.61 ).add( seed ), p.y.mul( 0.13 ) ) ).mul( 0.65 ).add( valueNoise( vec2( p.x.mul( 3.7 ).add( seed.mul( 0.7 ) ), p.y.mul( 0.31 ) ) ).mul( 0.35 ) );
+		out.addAssign( streak.sub( 0.5 ).mul( 0.13 ) );
+
+	} );
+	return out;
+
+} )();
+
+/** Large walls without windows: storeys, damp stains running down from above, patched paint. */
+const plainWall = ( wall, p, seed, blank ) => Fn( () => {
+
+	const out = wall.toVar();
+	If( blank, () => {
+
+		out.mulAssign( band( 0, 0.14, fract( p.y.div( 3.4 ) ).mul( 3.4 ), 0.03 ).mul( - 0.22 ).add( 1 ) );
+		ifDetail( 1, () => {
+
+			const run = valueNoise( vec2( p.x.mul( 1.1 ).add( seed ), p.y.mul( 0.07 ) ) ), patch = valueNoise( p.mul( vec2( 0.23, 0.31 ) ).add( seed ) );
+			out.mulAssign( smoothstep( 0.5, 0.95, run ).mul( - 0.34 ).add( 1 ).mul( smoothstep( 0.4, 0.8, patch ).mul( 0.13 ).add( 0.93 ) ) );
+
+		} );
+
+	} );
+	return out;
+
+} )();
+
+/** Light that signs throw onto the wall around them: the sharp light map, blurred, in the height of the signs. One read, medium and up. */
+const spill = ( y ) => Fn( () => {
+
+	const out = vec3( 0 ).toVar();
+	ifDetail( 1, () => {
+
+		const h = y.sub( 3.6 ).div( 2.4 );
+		out.assign( texture( getCityMap(), mapUV( positionWorld.xz.add( normalWorld.xz.mul( 1.1 ) ) ) ).level( 2.7 ).rgb.mul( exp( h.mul( h ).negate() ) ).mul( U.lamp ).mul( 1.1 ) );
+
+	}, y.lessThan( 9 ) );
+	return out;
+
+} )();
+
+/** The outline of a building as luminous thread: its corners, its roof line and, near enough, every third storey. See createAirNode(). */
+const outline = ( p, W, H, seed ) => Fn( () => {
+
+	const out = vec3( 0 ).toVar(), fx = fwidth( p.x ).max( 0.01 ).toVar(), fy = fwidth( p.y ).max( 0.01 ).toVar();
+	If( threadsShow(), () => { out.assign( threads( p, W, H, seed, fx, fy ) ); } );
+	return out;
+
+} )();
+
+const threads = ( p, W, H, seed, fx, fy ) => {
+
+	const line = ( d, f, width ) => { const w = max( float( 0.045 ), f.mul( 1.1 ) ); return smoothstep( w, w.mul( 0.2 ), d ).mul( clamp( float( width * 1.6 ).div( w ), 0.18, 1 ) ); };
+	const side = line( min( p.x, W.sub( p.x ) ).max( 0 ), fx, 0.16 ), top = line( H.sub( p.y ).max( 0 ), fy, 0.2 );
+	const level = line( abs( fract( p.y.div( 10.2 ).add( 0.5 ) ).sub( 0.5 ) ).mul( 10.2 ), fy, 0.1 ).mul( smoothstep( 2.2, 0.7, fy ) );
+	const r = rand3( seed, float( 4 ), float( 6 ) );
+	const run = exp( fract( p.y.div( 60 ).sub( U.time.mul( r.mul( 0.1 ).add( 0.08 ) ) ).add( r ) ).oneMinus().mul( - 7 ) );
+	const tint = mix( mix( TEAL, MAGENTA, step( 0.5, r ) ), GOLD, step( 0.82, r ) );
+	return tint.mul( max( max( side, top ), level.mul( 0.3 ) ) ).mul( run.mul( 1.5 ).add( 0.45 ) );
 
 };
+
+/**
+ * A room behind the window (interior mapping): follows the view ray into a box the size of the window cell and shades the wall, floor or
+ * ceiling it meets. ALU only, no texture; near windows on high. Returns brightness as rgb, about 0..1.4, mean about 0.8.
+ * @param x metres from the middle of the cell  @param y metres above its floor  @param floorH node, height of the room
+ */
+const roomBehind = ( x, y, cw, floorH, cell ) => {
+
+	const v = viewDirWorld().toVar(), right = cross( vec3( 0, 1, 0 ), normalWorld );
+	const vx = dot( v, right ).toVar(), vz = dot( v, normalWorld ).negate().max( 0.02 ), vy = v.y;
+	const depth = fract( cell.mul( 17.3 ) ).mul( 2 ).add( 2.4 ), half = cw.mul( 0.5 );
+	const safe = ( a ) => mix( float( - 1e-3 ), float( 1e-3 ), step( 0, a ) ).add( a );
+	const tx = sign( safe( vx ) ).mul( half ).sub( x ).div( safe( vx ) ), ty = mix( y.negate(), floorH.sub( y ), step( 0, vy ) ).div( safe( vy ) ), tz = depth.div( vz );
+	const t = min( tz, min( tx, ty ) ).toVar();
+	const hx = x.add( vx.mul( t ) ).toVar(), hy = y.add( vy.mul( t ) ).toVar(), hz = vz.mul( t ).toVar();
+	const back = step( tz, min( tx, ty ).add( 1e-3 ) ), level = step( ty, min( tx, tz ) );
+	const h1 = fract( cell.mul( 43.1 ) ), h2 = fract( cell.mul( 91.7 ) );
+	const paint = mix( mix( vec3( 1, 0.93, 0.8 ), vec3( 0.72, 0.88, 0.8 ), step( 0.4, h1 ) ), vec3( 0.95, 0.72, 0.66 ), step( 0.75, h1 ) );
+	const col = paint.mul( mix( float( 0.72 ), float( 0.95 ), back ) ).toVar();
+	// back wall: a picture, a cupboard; side walls: a shelf
+	const pic = band( h2.sub( 0.5 ), h2.add( 0.25 ), hx, 0.03 ).mul( band( 1.35, 1.95, hy, 0.03 ) );
+	const cup = band( h2.mul( - 1 ), h2.mul( - 1 ).add( 1.1 ), hx, 0.03 ).mul( step( hy, h1.mul( 1.1 ).add( 0.7 ) ) );
+	col.assign( mix( col, vec3( 0.22, 0.15, 0.11 ), max( pic.mul( 0.8 ), cup ).mul( back ) ) );
+	const shelf = step( hy, 1.05 ).mul( back.oneMinus() ).mul( level.oneMinus() ).mul( step( hz, h2.mul( 1.5 ).add( 0.6 ) ) );
+	col.assign( mix( col, vec3( 0.25, 0.2, 0.17 ), shelf ) );
+	col.assign( mix( col, mix( vec3( 0.34, 0.24, 0.17 ), vec3( 0.95, 0.93, 0.88 ), step( 1, hy ) ), level ) );
+	// a lamp under the ceiling
+	const dl = vec3( hx, hy.sub( floorH ).add( 0.5 ), hz.sub( depth.mul( 0.5 ) ) );
+	return col.mul( float( 1.75 ).div( dot( dl, dl ).mul( 0.32 ).add( 1 ) ).add( 0.12 ) );
+
+};
+
+/** A television in the dark: slow changes between a few brightnesses of blue; still while flashes are reduced or time is stretched. */
+const television = ( cell ) => {
+
+	const t = U.time.mul( 1.3 ).add( cell.mul( 400 ) );
+	const b = mix( rand3( floor( t ), cell.mul( 900 ), float( 3 ) ), rand3( floor( t ).add( 1 ), cell.mul( 900 ), float( 3 ) ), smoothstep( 0, 1, fract( t ) ) );
+	return vec3( 0.32, 0.55, 1 ).mul( mix( b.mul( 0.7 ).add( 0.35 ), float( 0.7 ), max( U.steady.mul( 0.6 ), U.stretch ) ) );
+
+};
+
+/** Share of the sky a pane shows. */
+const GLOSS = { glass: 0.16 };
+
+/**
+ * Textured walls with windows look the same way at every style: only the texture and a few numbers differ. They stand as properties on
+ * the material and the shader reads them there, so all these styles are one program (writing and compiling one takes 0.1 to 0.4 s).
+ * Holds { map, nodes }: the nodes of the first such material and the light map they were made for.
+ */
+let shared = null;
+const SLOTS = [ 'colorNode', 'roughnessNode', 'metalnessNode', 'aoNode', 'emissiveNode' ];
+
+/** Sizes of up to eight tiles in metres: two to a column. */
+function packSizes( meters ) { const m = new Matrix4(); meters.slice( 0, 8 ).forEach( ( [ w, h ], i ) => { m.elements[ i * 2 ] = w; m.elements[ i * 2 + 1 ] = h; } ); return m; }
 
 /**
  * Upper-storey facade material for a style.
@@ -51,6 +164,22 @@ export function createFacadeMaterial( style, tiles = null ) {
 
 	const { floorH, bay } = STYLES[ style ];
 	const m = new MeshStandardNodeMaterial( { name: `facade_${ style }${ tiles ? '_tex' : '' }`, metalness: 0 } );
+	// corrugated sheet keeps its drawn glazing strip and is a shader of its own
+	if ( tiles === null || style === 'warehouse' || tiles.count > 8 ) return shadeFacade( m, style, tiles, float( floorH ), float( bay ), float( GLOSS[ style ] ?? 0.06 ) );
+	m.tiles = tiles.texture; m.tileCount = tiles.count; m.tileSizes = packSizes( tiles.meters );
+	m.floorHeight = floorH; m.bayWidth = bay; m.gloss = GLOSS[ style ] ?? 0.06;
+	if ( shared?.map !== getCityMap() ) {
+
+		shadeFacade( m, null, tiles, materialReference( 'floorHeight', 'float' ), materialReference( 'bayWidth', 'float' ), materialReference( 'gloss', 'float' ) );
+		shared = { map: getCityMap(), nodes: SLOTS.map( ( k ) => m[ k ] ) };
+
+	} else SLOTS.forEach( ( k, i ) => { m[ k ] = shared.nodes[ i ]; } );
+	return m;
+
+}
+
+/** @param {string|null} style null: any of the styles that share a shader; floorH, bay, gloss: nodes */
+function shadeFacade( m, style, tiles, floorH, bay, gloss ) {
 
 	return applyShade( m, () => {
 
@@ -67,11 +196,16 @@ export function createFacadeMaterial( style, tiles = null ) {
 		const glass = float( 0 ).toVar(), glow = float( 0 ).toVar();
 		const trim = mix( mix( vec3( 0.03, 0.12, 0.1 ), vec3( 0.2, 0.07, 0.04 ), step( 0.4, r1 ) ), vec3( 0.55, 0.5, 0.42 ), step( 0.7, r1 ) );
 		const pane = vec3( 0.025, 0.035, 0.042 );
+		const storey = STYLES[ style ]?.floorH;
 
-		if ( style === 'glass' ) {
+		if ( style === null ) {
+
+			// all of it comes from the texture, see below
+
+		} else if ( style === 'glass' ) {
 
 			const mull = float( 1 ).sub( band( cw.mul( - 0.5 ).add( 0.07 ), cw.mul( 0.5 ).sub( 0.07 ), x, fu ) );
-			const spandrel = float( 1 ).sub( band( 0.75, floorH - 0.12, y, fv ) );
+			const spandrel = float( 1 ).sub( band( 0.75, storey - 0.12, y, fv ) );
 			const fins = step( 0.6, r1 ).mul( step( 2.5, col.mod( 4 ) ) ).mul( mull );
 			glass.assign( float( 1 ).sub( max( mull, spandrel ) ).mul( hasWin ) );
 			const body = mix( tint.mul( 0.35 ), tint.mul( 0.75 ).add( 0.05 ), r2 );
@@ -129,7 +263,7 @@ export function createFacadeMaterial( style, tiles = null ) {
 			// Floor slabs and cornices.
 			const slab = band( - 0.01, style === 'old' ? 0.3 : 0.16, y, fv );
 			albedo.assign( mix( albedo, wall.mul( 1.18 ).add( 0.03 ), slab.mul( 0.8 ) ) );
-			albedo.mulAssign( float( 1 ).sub( band( floorH - 0.28, floorH, y, max( fv, 0.12 ) ).mul( 0.28 ) ) );
+			albedo.mulAssign( float( 1 ).sub( band( storey - 0.28, storey, y, max( fv, 0.12 ) ).mul( 0.28 ) ) );
 
 			if ( style !== 'old' ) { // air conditioners under some windows
 
@@ -149,31 +283,62 @@ export function createFacadeMaterial( style, tiles = null ) {
 		if ( tiles ) {
 
 			// Textured path: world-metre UVs into the array layer of this building; blank walls keep the plaster.
-			const sizes = uniformArray( tiles.meters.map( ( s ) => new Vector2( s[ 0 ], s[ 1 ] ) ), 'vec2' );
-			const layer = seed.mod( tiles.count ).toInt();
-			const size = sizes.element( layer );
+			let layer, size, map;
+			if ( style === null ) {
+
+				const at = seed.mod( materialReference( 'tileCount', 'float' ) ).toVar(), pair = materialReference( 'tileSizes', 'mat4' ).element( at.mul( 0.5 ).toInt() ).toVar();
+				layer = at.toInt(); size = mix( pair.xy, pair.zw, at.mod( 2 ) ).toVar();
+				map = texture( tiles.texture ).onObjectUpdate( ( { material } ) => material.tiles );
+
+			} else {
+
+				layer = seed.mod( tiles.count ).toInt();
+				size = uniformArray( tiles.meters.map( ( s ) => new Vector2( s[ 0 ], s[ 1 ] ) ), 'vec2' ).element( layer );
+				map = texture( tiles.texture );
+
+			}
+
 			// snap the tile width so whole modules fit the wall
 			const reps = max( floor( W.div( size.x ).add( 0.5 ) ), 1 );
-			const t = texture( tiles.texture, vec2( p.x.div( W ).mul( reps ), p.y.div( size.y ) ) ).depth( layer ).rgb;
+			const t = map.sample( vec2( p.x.div( W ).mul( reps ), p.y.div( size.y ) ) ).depth( layer ).rgb;
 			const luma = dot( t, vec3( 0.3, 0.6, 0.1 ) );
 			const paint = mix( vec3( 1 ), tint.div( max( dot( tint, vec3( 0.3, 0.6, 0.1 ) ), 0.05 ) ), 0.3 );
 			// dark, roughly window sized areas glow; there is no mask map by design
-			const inCell = band( cw.mul( - 0.42 ), cw.mul( 0.42 ), x, fu ).mul( band( 0.5, floorH - 0.45, y, fv ) );
+			const inCell = band( cw.mul( - 0.42 ), cw.mul( 0.42 ), x, fu ).mul( band( float( 0.5 ), floorH.sub( 0.45 ), y, fv ) );
 			const dark = smoothstep( 0.16, 0.05, luma ).mul( inCell ).mul( hasWin );
-			albedo.assign( mix( wall, t.mul( paint ), hasWin ) );
-			glass.assign( dark.mul( 0.6 ) );
-			glow.assign( step( fract( cell.mul( 5.31 ) ), U.lit ).mul( dark ) );
+			const picture = mix( plainWall( wall, p, seed, hasWin.lessThan( 0.5 ) ), t.mul( paint ), hasWin );
+			if ( style === 'warehouse' ) { // corrugated sheet has dark grooves, not windows: the glazing strip stays the drawn one
+
+				const strip = band( H.sub( 2.1 ), H.sub( 1 ), p.y, fv ).mul( band( 0.8, W.sub( 0.8 ), p.x, fu ) ).mul( hasWin );
+				albedo.assign( mix( picture, albedo, strip ) );
+
+			} else {
+
+				albedo.assign( picture );
+				glass.assign( dark.mul( 0.6 ) );
+				glow.assign( step( fract( cell.mul( 5.31 ) ), U.lit ).mul( dark ) );
+
+			}
 
 		}
 
 		// ambient occlusion towards the street canyon floor
 		albedo.mulAssign( smoothstep( - 6, 9, positionWorld.y ).mul( 0.3 ).add( 0.7 ) );
-		const light = lightColor( fract( cell.mul( 13.7 ) ) );
+		const light = lightColor( fract( cell.mul( 13.7 ) ) ).toVar();
+		ifDetail( 1, () => { light.assign( television( cell ) ); }, fract( cell.mul( 71.9 ) ).greaterThan( 0.93 ) );
 		// every room has its own brightness; ceilings are lighter than floors
-		const room = fract( cell.mul( 29.3 ) );
-		const e = light.mul( glow ).mul( room.mul( room ).mul( 0.62 ).add( 0.16 ) ).mul( fract( y.div( floorH ) ).mul( 0.7 ).add( 0.55 ) ).mul( U.night.mul( 1.15 ).add( 0.04 ) );
-		const refl = skyReflection( normalWorld, style === 'glass' ? 0.16 : 0.05 ).mul( glass );
-		return { albedo, rough: mix( float( 0.86 ), float( 0.22 ), glass ), emit: e.add( refl ) };
+		const power = fract( cell.mul( 29.3 ) );
+		const inside = vec3( fract( y.div( floorH ) ).mul( 0.7 ).add( 0.55 ) ).toVar();
+		if ( style !== 'warehouse' ) {
+
+			const dist = positionWorld.sub( cameraPosition ).length();
+			ifDetail( 2, () => { inside.assign( mix( inside, roomBehind( x, y, cw, floorH, cell ), smoothstep( 60, 38, dist ) ) ); }, dist.lessThan( 60 ).and( glow.greaterThan( 0.02 ) ) );
+
+		}
+
+		const e = light.mul( glow ).mul( inside ).mul( power.mul( power ).mul( 0.7 ).add( 0.16 ) ).mul( U.night.mul( 1.15 ).add( 0.04 ) );
+		const refl = skyReflection( normalWorld, gloss ).mul( glass );
+		return { albedo, rough: mix( float( 0.86 ), float( 0.22 ), glass ), emit: e.add( refl ).add( albedo.mul( spill( positionWorld.y ) ) ), mirror: glass, thread: outline( p, W, H, seed ) };
 
 	} );
 
@@ -192,8 +357,15 @@ export function createShopfrontMaterial( tiles = null ) {
 		const col = floor( p.x.div( cw ) );
 		const x = p.x.sub( col.add( 0.5 ).mul( cw ) ).toVar(), y = p.y;
 		const cell = rand3( col, float( 5 ), seed ).toVar();
+		const r0 = rand3( seed, float( 9 ), float( 1 ) ).toVar();
 		const wall = tint.mul( weathering( p, seed ) ).toVar();
-		const albedo = wall.toVar();
+		const albedo = plainWall( wall, p, seed, abs( flag.sub( GROUND.shop ) ).greaterThan( 0.5 ) ).toVar();
+		// painted dado with a rail, worn off near the pavement
+		const dadoTop = r0.mul( 0.5 ).add( 0.9 ), hasDado = step( 0.3, r0 );
+		const worn = float( 1 ).toVar();
+		ifDetail( 1, () => { worn.assign( smoothstep( 0.2, 0.3, valueNoise( p.mul( vec2( 3.1, 4.7 ) ).add( seed ) ).mul( 0.6 ).add( valueNoise( p.mul( 13 ) ).mul( 0.25 ) ).add( p.y.mul( 0.7 ) ).sub( 0.1 ) ) ); }, p.y.lessThan( 0.6 ) );
+		albedo.assign( mix( albedo, mix( wall.mul( 0.8 ), wall.mul( mix( vec3( 0.36, 0.5, 0.52 ), vec3( 0.6, 0.4, 0.34 ), step( 0.65, r0 ) ) ), worn ), step( p.y, dadoTop ).mul( hasDado ) ) );
+		albedo.mulAssign( band( dadoTop, dadoTop.add( 0.05 ), p.y, fv ).mul( hasDado ).mul( - 0.45 ).add( 1 ) );
 		const glass = float( 0 ).toVar(), glow = float( 0 ).toVar();
 		const is = ( k ) => step( k - 0.5, flag ).mul( float( 1 ).sub( step( k + 0.5, flag ) ) );
 		const half = cw.mul( 0.5 );
@@ -231,10 +403,13 @@ export function createShopfrontMaterial( tiles = null ) {
 		const house = is( GROUND.wall ).toVar();
 		const door = band( - 1.3, - 0.25, x, fu ).mul( band( 0, 2.35, y, fv ) ).mul( house );
 		const win = band( 0.3, 1.5, x, fu ).mul( band( 1, 2.3, y, fv ) ).mul( house );
-		const bars = band( - 0.03, 0.03, abs( fract( x.mul( 5 ) ).sub( 0.5 ) ).sub( 0.02 ), 0.04 );
+		// painted frame, iron grille, dark glass behind it
+		const grid = ( a, gap, f ) => band( - 0.014, 0.014, fract( a.div( gap ) ).sub( 0.5 ).mul( gap ), f ).mul( smoothstep( gap * 0.5, gap * 0.15, f ) );
+		const bars = max( max( grid( x, 0.17, fu ), grid( y, 0.43, fv ) ), band( 0.36, 1.44, x, fu ).mul( band( 1.06, 2.24, y, fv ) ).oneMinus() );
 		albedo.assign( mix( albedo, mix( vec3( 0.25, 0.12, 0.06 ), vec3( 0.06, 0.2, 0.19 ), step( 0.5, cell ) ).mul( slats ), door ) );
-		albedo.assign( mix( albedo, mix( vec3( 0.03, 0.04, 0.045 ), vec3( 0.3 ), bars ), win ) );
-		glow.addAssign( win.mul( step( cell, U.lit.mul( 1.1 ) ) ).mul( 0.5 ) );
+		albedo.assign( mix( albedo, mix( vec3( 0.03, 0.04, 0.045 ), mix( vec3( 0.42, 0.4, 0.36 ), vec3( 0.12, 0.26, 0.24 ), step( 0.5, r0 ) ), bars ), win ) );
+		glass.addAssign( win.mul( bars.oneMinus() ) );
+		const home = win.mul( step( cell, U.lit.mul( 1.1 ) ) ).toVar();
 
 		// Lobbies: tall glazing between stone piers.
 		const lobby = is( GROUND.lobby ).toVar();
@@ -254,6 +429,13 @@ export function createShopfrontMaterial( tiles = null ) {
 
 		// the city light of the lane is added on top of this, so a brighter lamp would wash the room out
 		const emit = bright.mul( interior.mul( 0.55 ).add( 0.05 ) ).mul( glow ).mul( U.night.mul( 0.75 ).add( 0.12 ) ).toVar();
+		If( home.greaterThan( 0.01 ), () => {
+
+			const inside = vec3( 0.7 ).toVar();
+			ifDetail( 2, () => { inside.assign( roomBehind( x, y, cw, float( 4 ), cell ) ); } );
+			emit.addAssign( bright.mul( inside ).mul( home ).mul( bars.mul( - 0.85 ).add( 1 ) ).mul( U.night.mul( 0.26 ).add( 0.02 ) ) );
+
+		} );
 
 		if ( tiles ) {
 
@@ -271,7 +453,8 @@ export function createShopfrontMaterial( tiles = null ) {
 
 		// skirting grime
 		albedo.mulAssign( smoothstep( - 0.2, 0.5, y ).mul( 0.3 ).add( 0.7 ) );
-		return { albedo, rough: mix( float( 0.85 ), float( 0.25 ), glass ), emit: emit.add( skyReflection( normalWorld, 0.06 ).mul( glass ) ) };
+		const pane = max( glass, opening.mul( 0.3 ).mul( shut.oneMinus() ) );
+		return { albedo, rough: mix( float( 0.85 ), float( 0.25 ), glass ), emit: emit.add( skyReflection( normalWorld, 0.05 ).mul( pane ) ).add( albedo.mul( spill( positionWorld.y ) ) ), mirror: glass, thread: outline( p, W, float( 60 ), seed ) };
 
 	} );
 

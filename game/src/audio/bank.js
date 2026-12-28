@@ -1,3 +1,5 @@
+import { SYNTH_IDS, renderSynth } from './synth.js';
+
 /**
  * Audio files: compressed bytes are fetched early, short effects are decoded once after the unlock, the minute-long music
  * tracks only when they are needed (about 25 MB each when decoded, so at most MUSIC_CACHE of them stay in memory).
@@ -24,7 +26,8 @@ export class Bank {
 		this.ready = false;
 		this._bytes = new Map(); // url -> Promise<ArrayBuffer>
 		this._sounds = new Map(); // id -> { buffer, volume, start, end, hold }
-		this._synth = new Map();
+		this._synth = new Map(); // stand-ins for files that are missing
+		this._made = new Map(); // sounds that never were files (synth.js)
 		this._music = new Map(); // id -> { buffer, start, end, volume }, oldest first
 		this._musicJobs = new Map();
 
@@ -48,6 +51,7 @@ export class Bank {
 	async decodeAll( ctx, onSound ) {
 
 		this.ctx = ctx;
+		this._makeAll();
 		await pool( this._order(), async ( id ) => {
 
 			const e = this.assets.audioEntry( 'sfx', id );
@@ -70,11 +74,15 @@ export class Bank {
 
 	}
 
+	/** One sound per task, so that rendering them never holds up a frame. */
+	async _makeAll() { for ( const id of SYNTH_IDS ) { await new Promise( ( r ) => setTimeout( r, 30 ) ); if ( this.ctx.state !== 'closed' ) this._made.set( id, renderSynth( this.ctx, id ) ); } }
+
 	/** Playable sound or null while it is still loading. Missing and broken ids return a synthetic one. */
 	get( id ) {
 
-		const s = this._sounds.get( id );
+		const s = this._sounds.get( id ) ?? this._made.get( id );
 		if ( s ) return s;
+		if ( id.startsWith( 'syn_' ) ) return null;
 		if ( ! this.ctx || ( this.assets.audioEntry( 'sfx', id ) && ! this.failed.has( id ) ) ) return null;
 		return this._fallback( id );
 

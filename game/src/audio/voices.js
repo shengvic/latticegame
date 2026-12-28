@@ -15,6 +15,9 @@ const SOUNDS = {
 	sfx_ui_click: { cap: 3, pitch: 0.01 }, sfx_ui_open: { cap: 2, pitch: 0 },
 	sfx_mission_start: { cap: 1, pitch: 0 }, sfx_mission_pass: { cap: 1, pitch: 0 }, sfx_mission_fail: { cap: 1, pitch: 0 },
 	sfx_trace_up: { cap: 1, gap: 0.2, pitch: 0 }, sfx_trace_clear: { cap: 1, gap: 0.2, pitch: 0 }, sfx_overclock_in: { cap: 1, pitch: 0 }, sfx_overclock_out: { cap: 1, pitch: 0 },
+	syn_seam: { ref: 14, max: 160, cap: 3, gap: 0.2, pitch: 0.02 }, syn_charge: { ref: 9, max: 70, cap: 3, gap: 0.1, pitch: 0.03 }, syn_snap: { ref: 9, max: 80, cap: 2 },
+	syn_whiz: { ref: 3, max: 30, cap: 3, gap: 0.07, pitch: 0.12 }, syn_hit: { cap: 2, gap: 0.04, pitch: 0.03 }, syn_head: { cap: 2, gap: 0.05, pitch: 0.02 }, syn_kill: { cap: 2, gap: 0.06, pitch: 0.02 },
+	syn_style: { cap: 2, gap: 0.1, pitch: 0 }, syn_ready: { cap: 1, gap: 0.5, pitch: 0 }, syn_heart: { cap: 1, gap: 0.4, pitch: 0.02 }, syn_level: { cap: 1, gap: 0.3, pitch: 0 }, syn_escape: { cap: 1, gap: 0.5, pitch: 0 },
 	sfx_horn_car: { ref: 9, max: 120, cap: 3, gap: 0.1, pitch: 0.03 }, sfx_horn_scooter: { ref: 7, max: 90, cap: 3, gap: 0.1, pitch: 0.03 }
 };
 for ( const id in SOUNDS ) SOUNDS[ id ] = { ...D, ...SOUNDS[ id ] };

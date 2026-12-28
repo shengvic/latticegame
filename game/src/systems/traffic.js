@@ -9,7 +9,9 @@ const REACH = { low: 105, medium: 120, high: 140, ultra: 165 }, EXTRA = 32;
 /** Up to this distance riders on scooters / drivers in cars are real characters. */
 const RIDER_RANGE = { low: 75, medium: 100, high: 130, ultra: 170 }, DRIVER_RANGE = 26;
 const MIX = [ [ 'veh_scooter', 60 ], [ 'veh_hatch', 16 ], [ 'veh_taxi', 10 ], [ 'veh_van', 7 ], [ 'veh_sport', 4 ], [ 'veh_patrol', 3 ] ];
-const DISTRICT = { downtown: 1, oldquarter: 1, residential: 0.85, lakeside: 0.8, harbor: 0.7, void: 0.6 };
+const DISTRICT = { downtown: 1, oldquarter: 1, residential: 0.92, lakeside: 0.88, harbor: 0.85, void: 0.8 };
+/** From this speed on (m/s) the road ahead of the player is filled first: newcomers may appear in the open once they are this far away (m; four pixels high on a 720p screen), up to AHEAD further, which is still within the draw distance of `low`. */
+const FAST = 13, OPEN_SIGHT = 210, AHEAD = 30;
 /** Looks around every so many steps (all drivers are spread over these steps). */
 const SENSE_EVERY = 6;
 
@@ -19,15 +21,19 @@ const SENSE_EVERY = 6;
  */
 export function createTraffic( game ) {
 
-	const state = { density: 1, ambient: 1, bulk: 0, timer: 0, slow: 0, px: 0, pz: 0, dirX: 0, dirZ: 0, spawned: 0, despawned: 0 };
+	// numbers with fractions start as NaN and live in objects: that keeps them off the heap, see entities/vehicle.js
+	const state = { density: NaN, ambient: NaN, bulk: 0, timer: NaN, slow: NaN, px: NaN, pz: NaN, dirX: NaN, dirZ: NaN, spawned: 0, despawned: 0 };
+	state.density = state.ambient = 1; state.timer = state.slow = state.px = state.pz = state.dirX = state.dirZ = 0;
+	/** Squared distance of `pick`, and the direction the player is going. */
+	const found = { d2: NaN, x: NaN, z: NaN, sum: NaN };
 	/** @type {Driver[]} */
 	const drivers = [];
 	/** Vehicles without a driver that still stand around: { v, t } wrecks, abandoned and formerly stolen cars. */
 	const leftovers = [];
 	const quiet = new QuietZones();
 	const palettes = {};
-	const frame = { x: 0, z: 0, tx: 0, tz: 1 };
-	let junctions = null, sight = null, step = 0, pick = null, pickN = 0, pickD = 0;
+	const frame = { s: NaN, x: NaN, z: NaN, tx: NaN, tz: NaN };
+	let junctions = null, sight = null, step = 0, pick = null, pickN = 0;
 
 	const self = {
 
@@ -95,7 +101,14 @@ export function createTraffic( game ) {
 			if ( waiting ) return; // nothing appears in the first steps of a new game
 			if ( bulk ) refill();
 			parked.update( dt, bulk );
-			if ( ! bulk && ( state.timer -= dt ) <= 0 ) { state.timer = 0.1; const missing = target() - drivers.length; for ( let k = missing > 5 ? 3 : missing > 0 ? 1 : 0; k > 0; k -- ) trySpawn( false ); prune(); }
+			if ( ! bulk && ( state.timer -= dt ) <= 0 ) {
+
+				state.timer = 0.1;
+				const missing = target() - drivers.length, fast = state.dirX * state.dirX + state.dirZ * state.dirZ > FAST * FAST;
+				for ( let k = missing > 5 ? 3 : missing > 0 ? 1 : 0; k > 0; k -- ) { trySpawn( false ); if ( fast ) spawnAhead(); }
+				prune( fast );
+
+			}
 			if ( ( state.slow -= dt ) <= 0 ) { state.slow = 1; tidyLeftovers(); parked.tidy( game.time ); }
 
 		},
@@ -105,8 +118,8 @@ export function createTraffic( game ) {
 		reset() {
 
 			drivers.length = 0; leftovers.length = 0;
-			junctions?.reset(); parked.reset(); quiet.reset();
-			state.density = 1; state.bulk = 3; state.timer = 0; state.dirX = state.dirZ = 0;
+			junctions?.reset(); sight?.reset(); parked.reset(); quiet.reset(); step = cursor = 0;
+			state.density = 1; state.bulk = 3; state.timer = state.slow = 0; state.dirX = state.dirZ = state.px = state.pz = 0;
 
 		},
 
@@ -159,11 +172,11 @@ export function createTraffic( game ) {
 	const far2 = ( v ) => ( v.x - state.px ) ** 2 + ( v.z - state.pz ) ** 2;
 
 	/** Picks a lane point at random around a random spot near the player. */
-	function choose( rec, d2, x, z ) {
+	function choose( rec ) {
 
 		const l = rec.lane;
 		if ( rec.s < 8 || rec.s > l.length - ( l.kind === 'alley' ? 10 : 12 ) ) return;
-		if ( game.rng.next() * ++ pickN < 1 ) { pick = rec; pickD = ( x - state.px ) ** 2 + ( z - state.pz ) ** 2; }
+		if ( game.rng.next() * ++ pickN < 1 ) { pick = rec; found.d2 = ( rec.x - state.px ) ** 2 + ( rec.z - state.pz ) ** 2; }
 
 	}
 
@@ -174,13 +187,13 @@ export function createTraffic( game ) {
 		const lead = bulk ? 0 : 2.5;
 		const a = rng.next() * Math.PI * 2, r = bulk ? 20 + rng.next() * ( reach() - 40 ) : 40 + rng.next() * ( reach() - 45 );
 		pick = null; pickN = 0;
-		game.world.city.laneGrid.query( state.px + state.dirX * lead + Math.sin( a ) * r, state.pz + state.dirZ * lead + Math.cos( a ) * r, 22, choose );
-		if ( ! pick || pickD < ( bulk ? 18 * 18 : 38 * 38 ) || pickD > ( reach() + EXTRA ) ** 2 ) return false;
+		game.world.city.laneGrid.each( state.px + state.dirX * lead + Math.sin( a ) * r, state.pz + state.dirZ * lead + Math.cos( a ) * r, 22, choose );
+		if ( ! pick || found.d2 < ( bulk ? 18 * 18 : 38 * 38 ) || found.d2 > ( reach() + EXTRA ) ** 2 ) return false;
 		const lane = pick.lane, s = pick.s;
 		if ( quiet.has( pick.x, pick.z, game.time ) ) return false;
 		if ( lane.kind === 'alley' && self.alleyJam( pick.x, pick.z ) ) return false;
 		// most newcomers drive towards the player
-		if ( ! bulk && pickD > 60 * 60 && Math.sin( pick.heading ) * ( state.px - pick.x ) + Math.cos( pick.heading ) * ( state.pz - pick.z ) < 0 && rng.chance( 0.75 ) ) return false;
+		if ( ! bulk && found.d2 > 60 * 60 && Math.sin( pick.heading ) * ( state.px - pick.x ) + Math.cos( pick.heading ) * ( state.pz - pick.z ) < 0 && rng.chance( 0.75 ) ) return false;
 		let id = lane.scooterOnly ? 'veh_scooter' : pickWeighted( rng, MIX );
 		if ( id === 'veh_patrol' && drivers.some( isPatrol ) ) id = 'veh_hatch';
 		const scooter = id === 'veh_scooter';
@@ -198,6 +211,33 @@ export function createTraffic( game ) {
 		}
 
 		return true;
+
+	}
+
+	/** Lanes the player is about to reach, most of all the road they are on. */
+	function chooseAhead( rec ) {
+
+		const l = rec.lane;
+		if ( l.kind !== 'road' || rec.s < 8 || rec.s > l.length - 12 ) return;
+		const dx = rec.x - state.px, dz = rec.z - state.pz, along = dx * found.x + dz * found.z, across = Math.abs( dx * found.z - dz * found.x );
+		const same = Math.sin( rec.heading ) * found.x + Math.cos( rec.heading ) * found.z;
+		const w = ( across < 12 ? 5 : 1 ) * ( same > 0.7 ? 2 : 1 ); // those who go the same way stay ahead for longer
+		if ( along > 0 && game.rng.next() * ( found.sum += w ) < w ) { pick = rec; found.d2 = dx * dx + dz * dz; }
+
+	}
+
+	function spawnAhead() {
+
+		const { rng } = game, sp = Math.sqrt( state.dirX * state.dirX + state.dirZ * state.dirZ ), r = 70 + rng.next() * ( OPEN_SIGHT + AHEAD - 70 );
+		found.x = state.dirX / sp; found.z = state.dirZ / sp; found.sum = 0; pick = null;
+		let there = 0; // enough to weave through, not a wall
+		for ( let i = 0; i < drivers.length; i ++ ) { const v = drivers[ i ].vehicle, dx = v.x - state.px, dz = v.z - state.pz; if ( dx * found.x + dz * found.z > 20 && Math.abs( dx * found.z - dz * found.x ) < 12 ) there ++; }
+		if ( there >= 11 ) return;
+		game.world.city.laneGrid.each( state.px + found.x * r, state.pz + found.z * r, 20, chooseAhead );
+		if ( ! pick || found.d2 < 60 * 60 || quiet.has( pick.x, pick.z, game.time ) ) return;
+		const { lane, s } = pick, id = pickWeighted( rng, MIX );
+		if ( found.d2 < OPEN_SIGHT * OPEN_SIGHT && sight.sees( pick.x, pick.z, 2.4 ) ) return;
+		place( id === 'veh_patrol' ? 'veh_hatch' : id, lane, s, false );
 
 	}
 
@@ -261,15 +301,15 @@ export function createTraffic( game ) {
 
 	/** Takes unseen vehicles away that are far off, surplus or hopelessly stuck. Looks at a few per call. */
 	let cursor = 0;
-	function prune() {
+	function prune( fast ) {
 
-		const surplus = drivers.length - target(), keep2 = ( reach() + EXTRA ) ** 2;
-		for ( let k = 0; k < 2 && drivers.length; k ++ ) {
+		const surplus = drivers.length - target(), keep2 = ( reach() + EXTRA ) ** 2, sp = Math.sqrt( state.dirX * state.dirX + state.dirZ * state.dirZ );
+		for ( let k = fast ? 5 : 2; k > 0 && drivers.length; k -- ) {
 
-			const i = cursor ++ % drivers.length, d = drivers[ i ], v = d.vehicle, d2 = far2( v );
-			const leaving = d2 > 95 * 95 && ( v.x - state.px ) * state.dirX + ( v.z - state.pz ) * state.dirZ < - 300; // fast player leaves it behind
+			const i = cursor ++ % drivers.length, d = drivers[ i ], v = d.vehicle, d2 = far2( v ), along = fast ? ( ( v.x - state.px ) * state.dirX + ( v.z - state.pz ) * state.dirZ ) / sp : 0;
+			const leaving = fast && along < - 45 && d2 > 60 * 60, kept = fast && along > 0 && d2 < ( OPEN_SIGHT + AHEAD + 20 ) ** 2; // a fast player leaves it behind, or comes to it soon
 			const bad = d.blocked > 20 || d.still > 30 || d.lost > 8 || d.fails > 3 || ( d.blocked > 10 && d2 > 50 * 50 );
-			if ( ! ( d2 > keep2 || leaving || surplus > 0 || bad ) ) continue;
+			if ( ! ( ( d2 > keep2 && ! kept ) || leaving || surplus > 0 || bad ) ) continue;
 			if ( d2 > 300 * 300 || ( d2 > 25 * 25 && ! sight.sees( v.x, v.z, v.hz ) ) ) despawn( i );
 
 		}

@@ -14,6 +14,8 @@ const PROMPT = 'interact', SCAN = 0.1;
  *   where?: 'foot' | 'vehicle' | 'any'   default 'foot'
  *   maxSpeed?                     fastest the vehicle may roll, default 4 m/s
  *   hold?                         seconds E has to stay down (the prompt then carries `hold` and `progress` 0..1)
+ *   keep?                         a started hold stays where it was when E is let go (long holds under fire)
+ *   first?                        boolean or () => boolean: wins over every other point while true
  *   anywhere?                     no position (taxi duty); any real point in reach is preferred
  * }
  */
@@ -24,6 +26,8 @@ export function createInteractions( game ) {
 	const payload = { id: PROMPT, key: 'E', text: '', hold: 0, progress: 0 };
 	let nextId = 1, current = null, shown = null, timer = 0, held = 0, spent = false, tick = 0;
 
+	/** The progress of a point with `keep` lives on the point while another one is nearer. */
+	function enterPoint( p ) { if ( current?.keep ) current.held = held; current = p; held = p?.keep ? p.held ?? 0 : 0; tick = 0; spent = false; }
 	const isOn = ( p ) => p.enabled === undefined ? true : typeof p.enabled === 'function' ? !! p.enabled() : p.enabled;
 	const textOf = ( p ) => typeof p.text === 'function' ? p.text() : p.text;
 
@@ -53,6 +57,7 @@ export function createInteractions( game ) {
 			if ( v ? where === 'foot' : where === 'vehicle' ) continue;
 			let d = 1e6;
 			if ( ! p.anywhere ) { const dx = p.x - x, dz = p.z - z; d = dx * dx + dz * dz; if ( d > p.radius * p.radius ) continue; }
+			if ( p.first !== undefined && ( typeof p.first === 'function' ? p.first() : p.first ) ) d = - 1;
 			if ( d >= bd || ( v && v.velocity > ( p.maxSpeed ?? 4 ) ) || ! isOn( p ) || textOf( p ) == null ) continue;
 			bd = d; best = p;
 
@@ -65,7 +70,7 @@ export function createInteractions( game ) {
 	function scan() {
 
 		const p = find();
-		if ( p !== current ) { current = p; held = 0; tick = 0; spent = false; shown = undefined; }
+		if ( p !== current ) { enterPoint( p ); shown = undefined; }
 		show( p ? textOf( p ) : null );
 
 	}
@@ -92,7 +97,7 @@ export function createInteractions( game ) {
 
 			if ( menu.isOpen ) {
 
-				if ( current ) { current = null; held = 0; }
+				if ( current ) enterPoint( null );
 				show( null );
 				menu.fixedUpdate( dt );
 				return;
@@ -105,7 +110,7 @@ export function createInteractions( game ) {
 			if ( ! p ) return;
 			if ( ! p.hold ) { if ( press ) { p.onInteract( game ); timer = 0; } return; }
 
-			if ( ! input.held( 'interact' ) ) { spent = false; held = Math.max( 0, held - dt * 2 ); } else if ( ! spent ) {
+			if ( ! input.held( 'interact' ) ) { spent = false; if ( ! p.keep ) held = Math.max( 0, held - dt * 2 ); } else if ( ! spent ) {
 
 				held += dt;
 				if ( held >= p.hold ) { held = 0; spent = true; p.onInteract( game ); timer = 0; }

@@ -1,16 +1,16 @@
-import { Fn, attribute, uv, vec2, vec3, vec4, float, floor, fract, max, mix, smoothstep, step, abs, select, sin, atan, exp, cameraPosition, varyingProperty } from 'three/tsl';
+import { Fn, attribute, uv, vec2, vec3, vec4, float, floor, fract, max, mix, smoothstep, step, abs, select, sin, atan, exp, cross, normalize, cameraPosition, varyingProperty } from 'three/tsl';
 import { FX, InstanceRing, QUAD, createInstancedMesh, createFxMaterial, fogAt, fxOutput, rng } from './fx-core.js';
 import { valueNoise, rand3, TEAL, MAGENTA, GOLD } from '../world/tsl/common.js';
 
-/** Flat things on the ground in one draw call: skid marks, scorch marks, shockwaves and glitch rings. */
-const TYPE = { skid: 0, scorch: 1, shock: 2, glitch: 3 };
-const SKIDS = 900, SPOTS = 40;
+/** Flat things in one draw call: skid marks, scorch marks, shockwaves, glitch rings and ripples on the ground, bullet marks on any surface. */
+const TYPE = { skid: 0, scorch: 1, shock: 2, glitch: 3, hole: 4 };
+const SKIDS = 900, SPOTS = 40, HOLES = 60;
 const LIMIT = { low: 260, medium: 500, high: 900, ultra: 900 };
 
 export function createGroundMarks( game ) {
 
-	// mA = two points (x0 z0 x1 z1) or centre + radius, mB = half width vectors at both ends, mC = y, birth, life, type, mD = alpha0, alpha1, seed, -
-	const ring = new InstanceRing( [ SPOTS, SKIDS ], [ 'mA', 'mB', 'mC', 'mD' ], [ 9 ] );
+	// mA = two points (x0 z0 x1 z1) or centre + radius, mB = half width vectors at both ends (bullet marks: mA = point + radius, mB = normal), mC = y, birth, life, type, mD = alpha0, alpha1, seed, -
+	const ring = new InstanceRing( [ SPOTS, SKIDS, HOLES ], [ 'mA', 'mB', 'mC', 'mD' ], [ 9 ] );
 	const mesh = createInstancedMesh( 'fx_ground', QUAD, ring, createMaterial(), 1 );
 	const put = ( o, a, b, c, d, e, f, g, h, y, life, type, a0, a1 ) => {
 
@@ -30,6 +30,8 @@ export function createGroundMarks( game ) {
 		scorch( x, z, r ) { spot( TYPE.scorch, x, z, r, 90, 1 ); },
 		shock( x, z, r, life = 0.55 ) { spot( TYPE.shock, x, z, r, life, 1 ); },
 		glitch( x, z, r, life = 0.8, alpha = 1 ) { spot( TYPE.glitch, x, z, r, life, alpha ); },
+		/** Bullet mark on a wall or the road; threads of light draw it shut again. */
+		hole( x, y, z, nx, ny, nz, r ) { put( ring.alloc( 2 ), x, y, z, r, nx, ny, nz, 0, 0, 9 + rng.next() * 4, TYPE.hole, 1, 1 ); },
 		setQuality( name ) { ring.setLimit( 1, LIMIT[ name ] ?? SKIDS ); }
 
 	};
@@ -54,8 +56,11 @@ function createMaterial() {
 		const disc = A.xy.add( vec2( u, v.sub( 0.5 ).mul( 2 ) ).mul( A.z ).mul( grow ) );
 		const xz = mix( strip, disc, step( 0.5, type ) );
 		const p = vec3( xz.x, C.x.add( 0.018 ), xz.y ).toVar();
+		const isHole = step( 3.5, type ), n = B.xyz, e1 = normalize( cross( n, vec3( 0.013, 0.99, 0.021 ).add( vec3( 1, - 0.9, 0 ).mul( step( 0.9, abs( n.y ) ) ) ) ).add( vec3( 0.00001, 0, 0 ) ) ), e2 = cross( n, e1 );
 		// lift with distance: the depth buffer gets coarse far away
 		p.y.addAssign( cameraPosition.sub( p ).length().mul( 0.0007 ) );
+		const wall = A.xyz.add( e1.mul( u ).add( e2.mul( v.sub( 0.5 ).mul( 2 ) ) ).mul( A.w ) ).add( n.mul( cameraPosition.sub( A.xyz ).length().mul( 0.0009 ).add( 0.006 ) ) );
+		p.assign( mix( p, wall, isHole ) );
 		vA.assign( vec4( u, v, t, type ) );
 		vB.assign( vec4( mix( D.x, D.y, v ), D.z, A.z, raw ) );
 		vFog.assign( fogAt( p ) );
@@ -92,8 +97,14 @@ function createMaterial() {
 		const hue = rand3( sect.add( 200 ), band, seed.floor() );
 		const prism = mix( mix( TEAL, MAGENTA, step( 0.42, hue ) ), GOLD, step( 0.78, hue ) );
 
-		const dark = is( 0 ).mul( skid ).add( is( 1 ).mul( soot ) ).clamp( 0, 1 );
-		const light = vec3( 2.2, 1.7, 1.25 ).mul( front ).mul( is( 2 ) ).add( prism.mul( glitch ).mul( 2.2 ).mul( vB.x ).mul( is( 3 ) ) ).add( vec3( 5, 1.1, 0.14 ).mul( crack ).mul( is( 1 ) ) );
+		// --- bullet mark: dark pit with a pale chipped rim; in its last third three threads close it
+		const chip = r.add( rag.sub( 0.35 ).mul( 0.5 ) ), heal = smoothstep( 0.62, 0.95, t );
+		const pit = smoothstep( 0.42, 0.2, chip.add( heal.mul( 0.5 ) ) ).mul( 0.9 ).add( smoothstep( 0.85, 0.4, chip.add( heal.mul( 0.6 ) ) ).mul( 0.3 ) );
+		const sew = smoothstep( 0.1, 0.03, abs( fract( p.y.mul( 1.6 ).add( p.x.mul( 0.7 ) ).add( 0.5 ) ).sub( 0.5 ).div( 1.6 ) ) ).mul( smoothstep( 0.7, 0.45, r ) ).mul( smoothstep( 0.55, 0.7, t ) ).mul( smoothstep( 1, 0.86, t ) );
+		const glowing = exp( vB.w.mul( - 5 ) ).mul( smoothstep( 0.4, 0, chip ) );
+
+		const dark = is( 0 ).mul( skid ).add( is( 1 ).mul( soot ) ).add( is( 4 ).mul( pit ) ).clamp( 0, 1 );
+		const light = vec3( 2.2, 1.7, 1.25 ).mul( front ).mul( is( 2 ) ).add( prism.mul( glitch ).mul( 2.2 ).mul( vB.x ).mul( is( 3 ) ) ).add( vec3( 5, 1.1, 0.14 ).mul( crack ).mul( is( 1 ) ) ).add( TEAL.mul( sew ).mul( 1.5 ).add( vec3( 3, 0.9, 0.2 ).mul( glowing ) ).mul( is( 4 ) ) );
 		const edge = step( max( abs( p.x ), abs( p.y ) ), 1 );
 		const base = fxOutput( vec3( 0.012, 0.012, 0.014 ), dark, float( 0 ), vFog );
 		return base.add( vec4( light.mul( edge ).mul( float( 1 ).sub( vFog.w ) ), 0 ) );

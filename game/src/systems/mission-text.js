@@ -3,7 +3,7 @@ export const MISSION_TEXT = {
 	vi: {
 		'who.sau': 'Dì Sáu', 'who.moc': 'Mộc', 'who.tu': 'Bà Tư', 'who.loom': 'Khung Cửi', 'who.linh': 'Linh', 'who.fare': 'Khách',
 		'ms.talk': 'Nói chuyện với {name}', 'ms.meet': 'Gặp {name}', 'ms.busy': 'Hãy xong việc đang làm đã.', 'ms.hot': 'Cắt đuôi Cảnh vệ trước đã.', 'ms.start': 'Nhiệm vụ: {title}', 'ms.pass': 'Hoàn thành: {title}', 'ms.fail': 'Thất bại: {title}',
-		'ms.unlock': 'Nhiệm vụ mới: {title}', 'ms.lose': 'Cắt đuôi: thoát khỏi tầm mắt Cảnh vệ', 'ms.weapon': 'Nhận được: {name}',
+		'ms.unlock': 'Nhiệm vụ mới: {title}', 'ms.ammo': 'Chỉ Rối gửi thêm đạn', 'ms.checkpoint': 'Đã ghi điểm tiếp tục', 'ms.retry': 'Thử lại ngay: {title} (giữ)', 'ms.retryFrom': 'Thử lại từ chỗ dở: {title} (giữ)', 'ms.lose': 'Cắt đuôi: thoát khỏi tầm mắt Cảnh vệ', 'ms.weapon': 'Nhận được: {name}',
 		'fail.wasted': 'Bạn đã gục ngã.', 'fail.caught': 'Bạn đã bị bắt.', 'fail.time': 'Hết giờ.', 'fail.abort': 'Đã hủy nhiệm vụ.', 'fail.destroyed': 'Mục tiêu đã bị phá hủy.', 'fail.lost': 'Để mất dấu mục tiêu.', 'fail.tu': 'Bà Tư không qua khỏi.', 'fail.quit': 'Đã nghỉ chạy.',
 
 		'm1.title': 'Đơn hàng cuối ngày', 'm1.scooter': 'Lên xe ga của Dì Sáu', 'm1.drop': 'Giao bưu kiện đến cửa được đánh dấu ({n}/3)', 'm1.last': 'Giao bưu kiện cuối cùng (3/3)', 'm1.give': 'Giao bưu kiện', 'm1.call': 'Nghe cuộc gọi lạ',
@@ -28,7 +28,7 @@ export const MISSION_TEXT = {
 		'm5.a1': 'Linh ơi, chị Tư bạn dì đang trốn ngoài bờ hồ. Hồi xưa chị ấy dệt vải cho Khung Cửi đó con.', 'm5.a2': 'Con chở chị ấy về nhà an toàn giùm dì. Đi đường nhớ giữ ấm cho chị ấy nghe.', 'm5.b1': 'Cháu là Linh? Lên xe rồi nói. Họ nghe được tiếng chân đấy.', 'm5.b2': 'Thợ Dệt không có mặt, vì không ai dặn tôi thêu mặt cho họ. Lỗi của tôi.', 'm5.b3': 'Đừng đứng yên khi thấy ánh chỉ vàng. Chạy đi, cháu.',
 		'm5.c1': 'Đến rồi. Tháp Thoi có ba trạm khóa quanh chân tháp. Mở cả ba thì con thoi phải dừng.', 'm5.c2': 'Chị ấy về tới rồi hả con? Dì nấu thêm tô nữa. Cảm ơn con nhiều lắm.', 'm5.f': 'Đừng tự trách mình, con. Nghỉ chút đi rồi mình tìm cách khác.',
 
-		'm6.title': 'Tháp Thoi', 'm6.go': 'Vượt chốt chặn, đến quảng trường Tháp Thoi', 'm6.term': 'Giữ E để mở khóa trạm ({n}/3)', 'm6.hold': 'Mở khóa trạm (giữ)', 'm6.wave': 'Khung Cửi đang buông sợi…',
+		'm6.title': 'Tháp Thoi', 'm6.go': 'Vượt chốt chặn, đến quảng trường Tháp Thoi', 'm6.term': 'Giữ E để mở khóa trạm ({n}/3)', 'm6.hold': 'Mở khóa trạm (giữ)', 'm6.clear': 'Tổ gác trạm đã tan: mở khóa ngay!', 'm6.wave': 'Khung Cửi đang buông sợi…',
 		'm6.a1': 'Chuyến cuối. Ba trạm quanh chân tháp, mỗi trạm bốn giây.', 'm6.a2': 'Bốn giây là rất dài khi có người bắn cô. Tôi không có lời khuyên nào cho phần đó.', 'm6.b1': 'Cô đang ở chân tháp. Bắt đầu từ trạm gần nhất.', 'm6.b2': 'Một. Nhịp thoi đã lệch.', 'm6.b3': 'Hai. Đèn cả thành phố vừa chớp. Đừng dừng lại.',
 		'm6.l1': 'Linh. Tôi đã dệt thành phố này để không ai phải lạc đường.', 'm6.l2': 'Nhưng bạn giao hàng giỏi hơn tôi dệt. Tôi xin phép buông tay.', 'm6.l3': 'Chúc một buổi tối tốt lành.',
 		'm6.c1': 'Thành phố vẫn đứng. Tôi đã dự tính khả năng đó ở mức mười hai phần trăm.', 'm6.c2': 'Về ăn phở đi con. Hôm nay dì không tính tiền.',
@@ -42,7 +42,7 @@ export const MISSION_TEXT = {
 	en: {
 		'who.sau': 'Dì Sáu', 'who.moc': 'Mộc', 'who.tu': 'Bà Tư', 'who.loom': 'The Loom', 'who.linh': 'Linh', 'who.fare': 'Fare',
 		'ms.talk': 'Talk to {name}', 'ms.meet': 'Meet {name}', 'ms.busy': 'Finish the current job first.', 'ms.hot': 'Shake off the guards first.', 'ms.start': 'Mission: {title}', 'ms.pass': 'Complete: {title}', 'ms.fail': 'Failed: {title}',
-		'ms.unlock': 'New mission: {title}', 'ms.lose': 'Lose them: stay out of the guards’ sight', 'ms.weapon': 'Received: {name}',
+		'ms.unlock': 'New mission: {title}', 'ms.ammo': 'The Tangled Thread sends ammo', 'ms.checkpoint': 'Checkpoint reached', 'ms.retry': 'Try again now: {title} (hold)', 'ms.retryFrom': 'Go on where you left off: {title} (hold)', 'ms.lose': 'Lose them: stay out of the guards’ sight', 'ms.weapon': 'Received: {name}',
 		'fail.wasted': 'You went down.', 'fail.caught': 'You were detained.', 'fail.time': 'Out of time.', 'fail.abort': 'Mission cancelled.', 'fail.destroyed': 'The target was destroyed.', 'fail.lost': 'The target got away.', 'fail.tu': 'Bà Tư did not make it.', 'fail.quit': 'Off duty.',
 
 		'm1.title': 'Last Order of the Day', 'm1.scooter': 'Get on Dì Sáu’s scooter', 'm1.drop': 'Deliver the parcel to the marked door ({n}/3)', 'm1.last': 'Deliver the last parcel (3/3)', 'm1.give': 'Deliver the parcel', 'm1.call': 'Take the strange call',
@@ -67,7 +67,7 @@ export const MISSION_TEXT = {
 		'm5.a1': 'Linh, my old friend Tư is hiding down by the lake. She used to weave for the Loom, you know.', 'm5.a2': 'Bring her to the safehouse for me, dear. And see that she keeps warm on the way.', 'm5.b1': 'You are Linh? Drive first, talk later. They can hear footsteps.', 'm5.b2': 'The Weavers have no faces because nobody told me to embroider any. My mistake.', 'm5.b3': 'When you see golden thread, do not stand still. Run, child.',
 		'm5.c1': 'We are here. The Shuttle Tower has three lock terminals at its foot. Open all three and the shuttle must stop.', 'm5.c2': 'She’s home? I’ll put on another bowl. Thank you, dear. Truly.', 'm5.f': 'Don’t blame yourself, dear. Rest a little, then we find another way.',
 
-		'm6.title': 'The Shuttle Tower', 'm6.go': 'Break through to the Core Tower plaza', 'm6.term': 'Hold E to unlock the terminals ({n}/3)', 'm6.hold': 'Unlock the terminal (hold)', 'm6.wave': 'The Loom is letting go…',
+		'm6.title': 'The Shuttle Tower', 'm6.go': 'Break through to the Core Tower plaza', 'm6.term': 'Hold E to unlock the terminals ({n}/3)', 'm6.hold': 'Unlock the terminal (hold)', 'm6.clear': 'The terminal crew is down: unlock it now!', 'm6.wave': 'The Loom is letting go…',
 		'm6.a1': 'Last delivery. Three terminals around the tower, four seconds each.', 'm6.a2': 'Four seconds is a long time while people shoot at you. I have no advice for that part.', 'm6.b1': 'You are at the tower. Start with the nearest terminal.', 'm6.b2': 'One. The shuttle has lost its rhythm.', 'm6.b3': 'Two. Every light in the city just blinked. Keep going.',
 		'm6.l1': 'Linh. I wove this city so that nobody would ever be lost.', 'm6.l2': 'But you deliver better than I weave. With your permission, I will let go.', 'm6.l3': 'I wish you a pleasant evening.',
 		'm6.c1': 'The city is still standing. I had put that at twelve percent.', 'm6.c2': 'Come and eat, dear. Today it’s on the house.',

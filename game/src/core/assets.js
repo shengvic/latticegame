@@ -157,6 +157,7 @@ export class Assets {
 			texture.magFilter = LinearFilter; texture.minFilter = LinearMipmapLinearFilter; texture.generateMipmaps = true;
 			texture.anisotropy = 8;
 			texture.needsUpdate = true;
+			dropAfterUpload( texture );
 			return { texture, ids, meters: entries.map( ( e ) => e.meters ), count: entries.length };
 
 		} catch ( err ) { console.warn( '[assets] texture array failed', ids, err ); return null; }
@@ -234,6 +235,9 @@ export class Assets {
 	}
 
 }
+
+/** Frees the pixels of a data texture as soon as the GPU has them. Only for textures that are never written again. */
+export function dropAfterUpload( texture ) { texture.onUpdate = () => { texture.onUpdate = null; texture.image.data = null; }; }
 
 /** Downloads a file; gives up when no byte arrives for `stall` ms. */
 async function fetchBuffer( url, stall ) {
@@ -398,6 +402,7 @@ function refineMask( mask, root ) {
 		t.name = mask.name; t.wrapS = t.wrapT = RepeatWrapping;
 		t.magFilter = LinearFilter; t.minFilter = LinearMipmapLinearFilter; t.generateMipmaps = true; t.anisotropy = 4;
 		t.needsUpdate = true;
+		dropAfterUpload( t );
 		mask.image.close?.();
 		return t;
 
